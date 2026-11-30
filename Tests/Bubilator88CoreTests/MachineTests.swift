@@ -17,6 +17,33 @@ struct MachineTests {
     #expect(machine.totalTStates == 0)
   }
 
+  @Test func powerOnResetClearsADPCMAndExtendedRAM() {
+    let machine = Machine()
+    machine.installExtRAM(cards: 2, banksPerCard: 4)
+    machine.sound.adpcmRAM[0x1234] = 0xA5
+    machine.bus.extRAM?[1][3][0x0100] = 0x5A
+
+    machine.reset(preserveRAM: false)
+
+    #expect(machine.sound.adpcmRAM[0x1234] == 0x00)
+    #expect(machine.bus.extRAM?[1][3][0x0100] == 0x00)
+    // The installed capacity survives; only the contents go.
+    #expect(machine.bus.extRAM?.count == 2)
+    #expect(machine.bus.extRAM?[1].count == 4)
+  }
+
+  @Test func frontPanelResetKeepsADPCMAndExtendedRAM() {
+    let machine = Machine()
+    machine.installExtRAM(cards: 1, banksPerCard: 4)
+    machine.sound.adpcmRAM[0x1234] = 0xA5
+    machine.bus.extRAM?[0][2][0x0100] = 0x5A
+
+    machine.reset(preserveRAM: true)
+
+    #expect(machine.sound.adpcmRAM[0x1234] == 0xA5)
+    #expect(machine.bus.extRAM?[0][2][0x0100] == 0x5A)
+  }
+
   // MARK: - Tick Execution
 
   @Test func tickExecutesOneInstruction() {

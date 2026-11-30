@@ -489,6 +489,10 @@ package final class Pc88Bus: Bus {
     if !preserveRAM {
       powerOnRAMInit()
       gvram = Array(repeating: Array(repeating: 0x00, count: 0x4000), count: 3)
+      // Extended RAM keeps its installed capacity; only the contents go.
+      if let ext = extRAM {
+        extRAM = ext.map { card in card.map { Array(repeating: 0x00, count: $0.count) } }
+      }
     }
 
     romModeN88 = true

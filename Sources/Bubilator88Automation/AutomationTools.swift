@@ -112,8 +112,8 @@ public final class AutomationTools {
     tool("reset", """
     Reset the machine. A cold reset (the default) is a power cycle and may change \
     the BASIC mode and clock first; a warm reset is the RESET button and keeps memory. \
-    With a disk in drive 1 a cold reset boots it. The app has one reset, its Reset \
-    command, for both.
+    With a disk in drive 1 a cold reset boots it. In the app a cold reset is its \
+    Power Cycle command and a warm reset its Reset command.
     """, [
       "warm": ["type": "boolean", "description": "Warm reset. Default false."],
       "mode": ["type": "string", "enum": .array(BootMode.allCases.map { .string($0.rawValue) }),

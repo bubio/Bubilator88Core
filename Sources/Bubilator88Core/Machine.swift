@@ -397,9 +397,10 @@ package final class Machine: @unchecked Sendable {
 
   /// Reset the machine.
   ///
-  /// The default is a cold/power-on reset. Use `preserveRAM` for the PC-88
-  /// front-panel RESET behavior where DRAM/VRAM contents remain available
-  /// across the CPU and device reset sequence.
+  /// The default is a cold/power-on reset: main RAM, VRAM, extended RAM and
+  /// the YM2608's ADPCM RAM return to their power-on contents. Use
+  /// `preserveRAM` for the PC-88 front-panel RESET behavior where all of them
+  /// remain available across the CPU and device reset sequence.
   package func reset(preserveRAM: Bool = false) {
     let vgmADPCM = prepareVGMLoggerForJump()
     defer { resyncVGMLogger(previousADPCM: vgmADPCM) }
@@ -410,6 +411,11 @@ package final class Machine: @unchecked Sendable {
     dma.reset()
     crtc.reset()
     sound.reset()
+    if !preserveRAM {
+      // ADPCM RAM survives the RESET key but not a power cycle.
+      // `YM2608.reset()` does not touch it.
+      sound.adpcmRAM = Array(repeating: 0x00, count: sound.adpcmRAM.count)
+    }
     subSystem.reset()
     calendar.reset()
     usart.reset()
