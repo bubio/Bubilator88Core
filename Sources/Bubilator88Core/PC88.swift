@@ -60,9 +60,9 @@ public final class PC88: @unchecked Sendable {
 
   // MARK: - Lifecycle
 
-  /// Reset the machine. The default is a cold (power-on) reset;
-  /// `preserveRAM` is the front-panel RESET button, which keeps DRAM and
-  /// VRAM contents.
+  /// Reset the machine. The default is a cold (power-on) reset, which also
+  /// clears extended RAM and ADPCM RAM; `preserveRAM` is the front-panel
+  /// RESET button, which keeps all of them.
   public func reset(preserveRAM: Bool = false) {
     machine.reset(preserveRAM: preserveRAM)
   }
