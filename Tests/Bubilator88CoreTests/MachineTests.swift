@@ -740,4 +740,65 @@ struct MachineTests {
     machine.reset()
     #expect(machine.traceLog.isEmpty)
   }
+
+  // MARK: - BEEP Timing
+
+  /// A program that toggles SING (port 0x40 bit 7) faster than the output
+  /// rate, at about 50% duty, must be heard at about half level: the writes
+  /// take effect at the T-state they were made, not where the sound batch ends.
+  @Test func singPWMWithinOneSampleIsHeardAtItsDutyCycle() {
+    let machine = Machine()
+    machine.reset()
+    machine.bus.ramMode = true
+    let program: [UInt8] = [
+      0xF3,              // DI
+      0x3E, 0x80,        // loop: LD A,80h
+      0xD3, 0x40,        //       OUT (40h),A   ; SING on
+      0x00, 0x00, 0x00,  //       NOP ×3
+      0xAF,              //       XOR A
+      0xD3, 0x40,        //       OUT (40h),A   ; SING off
+      0xC3, 0x01, 0x01,  //       JP loop
+    ]
+    for (i, byte) in program.enumerated() {
+      machine.bus.mainRAM[0x0100 + i] = byte
+    }
+    machine.cpu.pc = 0x0100
+    machine.sound.audioBuffer = []
+
+    machine.run(tStates: 80_000)
+
+    // Mono BEEP: take the left channel, skip the samples before the loop runs.
+    let left = stride(from: 0, to: machine.sound.audioBuffer.count, by: 2)
+      .map { machine.sound.audioBuffer[$0] }
+      .dropFirst(4)
+    #expect(left.count > 100)
+    let full: Float = 0.15
+    #expect(left.allSatisfy { $0 > full * 0.25 && $0 < full * 0.75 })
+  }
+
+  /// Ordinary BEEP, held on across many samples, keeps its full level.
+  @Test func heldBeepWrittenThroughPortKeepsFullLevel() {
+    let machine = Machine()
+    machine.reset()
+    machine.bus.ramMode = true
+    let program: [UInt8] = [
+      0xF3,              // DI
+      0x3E, 0x20,        // LD A,20h
+      0xD3, 0x40,        // OUT (40h),A   ; BEEP on
+      0x18, 0xFE,        // JR $
+    ]
+    for (i, byte) in program.enumerated() {
+      machine.bus.mainRAM[0x0100 + i] = byte
+    }
+    machine.cpu.pc = 0x0100
+    machine.sound.audioBuffer = []
+
+    machine.run(tStates: 80_000)
+
+    let left = stride(from: 0, to: machine.sound.audioBuffer.count, by: 2)
+      .map { machine.sound.audioBuffer[$0] }
+      .dropFirst(4)
+    let levels = Set(left.map { ($0 * 1000).rounded() / 1000 })
+    #expect(levels == [0, 0.15])
+  }
 }

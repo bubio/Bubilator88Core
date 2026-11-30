@@ -549,6 +549,7 @@ package final class Machine: @unchecked Sendable {
     let halted = cpu.halted
     bus.debugMainPC = pc
     bus.currentTState = totalTStates
+    sound.syncBeepClock(to: totalTStates)
     profiler?.willExecute(pc: pc, halted: halted, now: totalTStates)
     // Debugger trace ring buffer (captured BEFORE stepping so the
     // register snapshot reflects the state leading INTO the
@@ -634,6 +635,9 @@ package final class Machine: @unchecked Sendable {
   /// Returns actual T-states executed.
   @discardableResult
   package func run(tStates target: Int) -> Int {
+    // Synthesis has caught up with the CPU here (every path flushes its
+    // batch before returning), so anchor it for the port 0x40 timestamps.
+    sound.syncBeepClock(to: totalTStates)
     // Debugger path: honour pause state, check PC breakpoints, and
     // enforce step-one-instruction semantics. Tick-based for clarity.
     if let debugger {
