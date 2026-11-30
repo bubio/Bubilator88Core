@@ -223,6 +223,7 @@ extension YM2608 {
     beepOn = data[pos] != 0; pos += 1
     singSignal = data[pos] != 0; pos += 1
     beepPhase = readDouble(data, at: &pos)
+    clearPendingBeepChanges()
 
     // FMSynthesizer
     let fmDataLen = Int(readU32(data, at: &pos))

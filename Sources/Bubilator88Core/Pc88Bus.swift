@@ -1435,8 +1435,8 @@ package final class Pc88Bus: Bus {
       }
       port40w = value
       calendar?.writeControl(value)
-      sound?.beepOn = (value & 0x20) != 0
-      sound?.singSignal = (value & 0x80) != 0
+      sound?.writeBeepPort(beep: (value & 0x20) != 0, sing: (value & 0x80) != 0,
+                           at: currentTState)
 
     // YM2608 ports
     case 0x44: sound?.writeAddr(value)

@@ -1187,6 +1187,35 @@ struct YM2608Tests {
     #expect(nonZero.allSatisfy { $0 > 0 })
   }
 
+  @Test func beepPortChangeTakesEffectAtItsTState() {
+    let ym = YM2608()
+    ym.reset()
+    ym.syncBeepClock(to: 1000)
+    // 8MHz: one output sample is about 181 T-states. SING on for the second
+    // half of the first batch only.
+    let samplesBefore = 20
+    let tStatesBefore = Int((Double(samplesBefore) * 7_987_248 / 44100).rounded(.down))
+    ym.writeBeepPort(beep: false, sing: true, at: 1000 + UInt64(tStatesBefore))
+    ym.tick(tStates: tStatesBefore * 2)
+
+    let left = stride(from: 0, to: ym.audioBuffer.count, by: 2).map { ym.audioBuffer[$0] }
+    #expect(left.prefix(samplesBefore - 1).allSatisfy { $0 == 0 })
+    #expect(left.suffix(samplesBefore - 1).allSatisfy { $0 > 0 })
+    #expect(ym.singSignal)
+  }
+
+  @Test func beepPortWriteAtSameStateIsNotQueued() {
+    let ym = YM2608()
+    ym.reset()
+    ym.syncBeepClock(to: 0)
+    // Calendar and mouse strobes rewrite port 0x40 without touching BEEP/SING.
+    for t in 0..<10_000 {
+      ym.writeBeepPort(beep: false, sing: false, at: UInt64(t))
+    }
+    ym.tick(tStates: 8000)
+    #expect(ym.audioBuffer.allSatisfy { $0 == 0 })
+  }
+
   @Test func beepResetClearsState() {
     let ym = YM2608()
     ym.reset()

@@ -476,6 +476,35 @@ package final class YM2608 {
   /// BEEP mix level (amplitude as fraction of full scale)
   private static let beepLevel: Float = 0.15
 
+  /// A port 0x40 write that changed BEEP or SING, waiting for synthesis to
+  /// reach the moment it was made.
+  private struct BeepPortChange {
+    var tState: UInt64
+    var beep: Bool
+    var sing: Bool
+  }
+
+  /// Machine T-state that synthesis has reached. `syncBeepClock(to:)` anchors
+  /// it to the machine's clock; only `tick(tStates:)` advances it.
+  private var beepClock: UInt64 = 0
+
+  /// BEEP/SING changes written ahead of synthesis, oldest first.
+  private var pendingBeepChanges: [BeepPortChange] = []
+
+  /// Upper bound on `pendingBeepChanges`: if nothing ticks the chip, the oldest
+  /// change is applied rather than letting the queue grow without limit.
+  private static let maxPendingBeepChanges = 4096
+
+  /// BEEP/SING state as last written, including changes still queued.
+  private var latestBeepWrite = (beep: false, sing: false)
+
+  /// Time within the output sample being built, in Bresenham units
+  /// (T-states × sample rate, as `audioSampleAccum`), for which SING was on.
+  private var singUnits = 0
+
+  /// As `singUnits`, for time with BEEP on and SING off.
+  private var beepOnlyUnits = 0
+
   // MARK: - Interrupt Callback
 
   /// Called when timer overflow generates interrupt.
@@ -597,6 +626,49 @@ package final class YM2608 {
     beepOn = false
     singSignal = false
     beepPhase = 0.0
+    clearPendingBeepChanges()
+  }
+
+  // MARK: - BEEP Timing
+
+  /// Record a port 0x40 write of BEEP (bit 5) and SING (bit 7) made at the
+  /// machine T-state `tState`.
+  ///
+  /// Synthesis runs in batches behind the CPU, so the change takes effect when
+  /// synthesis reaches `tState`, not when the batch starts. Programs that
+  /// switch these bits faster than the output rate (PWM volume, chords on the
+  /// 1-bit speaker) are heard as the average level over each output sample.
+  package func writeBeepPort(beep: Bool, sing: Bool, at tState: UInt64) {
+    guard beep != latestBeepWrite.beep || sing != latestBeepWrite.sing else { return }
+    latestBeepWrite = (beep, sing)
+    if pendingBeepChanges.count >= Self.maxPendingBeepChanges {
+      let oldest = pendingBeepChanges.removeFirst()
+      beepOn = oldest.beep
+      singSignal = oldest.sing
+    }
+    pendingBeepChanges.append(BeepPortChange(tState: tState, beep: beep, sing: sing))
+  }
+
+  /// Anchor synthesis to the machine T-state `tState`, applying any change
+  /// still queued. The machine calls this where synthesis has caught up with
+  /// the CPU, before it runs on.
+  package func syncBeepClock(to tState: UInt64) {
+    if let last = pendingBeepChanges.last {
+      beepOn = last.beep
+      singSignal = last.sing
+      pendingBeepChanges.removeAll(keepingCapacity: true)
+    }
+    beepClock = tState
+  }
+
+  /// Drop queued changes and make the current BEEP/SING state the latest
+  /// write. Called on reset and after a state load sets `beepOn` and
+  /// `singSignal` directly.
+  package func clearPendingBeepChanges() {
+    pendingBeepChanges.removeAll(keepingCapacity: true)
+    latestBeepWrite = (beepOn, singSignal)
+    singUnits = 0
+    beepOnlyUnits = 0
   }
 
   // MARK: - Timing
@@ -643,115 +715,177 @@ package final class YM2608 {
       fmSampleCounter -= fmTStatesPerSample
     }
 
-    // Accumulate audio output samples (at audio rate: 44100Hz)
-    // Bresenham accumulator: no integer truncation drift
-    audioSampleAccum += tStates * Self.sampleRate
-    while audioSampleAccum >= cpuClockHz {
-      audioSampleAccum -= cpuClockHz
-      // ADPCM-B decode/interpolate at audio output rate (fmgen
-      // ADPCMBMix runs at output `r`, with adplbase scaled to `r`).
-      advanceADPCM()
-      // Everything below only produces sound. ADPCM above stays: programs
-      // poll its EOS flag.
-      guard audioOutputEnabled else { continue }
-      generateFMSamples()
-      advanceRhythm()
-      let ssg = generateSSGSample()
-
-      // Generate BEEP sample (2400Hz square wave)
-      var beepSample: Int = 0
-      if beepOn || singSignal {
-        let beepSignal = beepPhase < 0.5  // 50% duty cycle
-        if (beepOn && beepSignal) || singSignal {
-          beepSample = Int(Self.beepLevel * FM.sampleScale)
+    // Synthesize up to each queued BEEP/SING change, then switch.
+    if pendingBeepChanges.isEmpty {
+      advanceAudio(tStates: tStates)
+    } else {
+      let end = beepClock &+ UInt64(tStates)
+      var done = 0
+      var applied = 0
+      for change in pendingBeepChanges {
+        guard change.tState < end else { break }
+        let offset = change.tState > beepClock
+          ? min(tStates, Int(change.tState - beepClock)) : 0
+        if offset > done {
+          advanceAudio(tStates: offset - done)
+          done = offset
         }
-        beepPhase += Self.beepFrequency / Double(Self.sampleRate)
-        if beepPhase >= 1.0 { beepPhase -= 1.0 }
-      } else {
-        beepPhase = 0.0
+        beepOn = change.beep
+        singSignal = change.sing
+        applied += 1
+      }
+      pendingBeepChanges.removeFirst(applied)
+      advanceAudio(tStates: tStates - done)
+    }
+    beepClock &+= UInt64(tStates)
+  }
+
+  /// Advance audio output by `tStates`, emitting the samples that fall in it
+  /// (44100Hz, Bresenham accumulator: no integer truncation drift). BEEP and
+  /// SING hold their current state throughout.
+  private func advanceAudio(tStates: Int) {
+    guard tStates > 0 else { return }
+    let clockHz = cpuClockHz
+    var units = tStates * Self.sampleRate
+    while audioSampleAccum + units >= clockHz {
+      let part = max(0, clockHz - audioSampleAccum)
+      accumulateBeep(units: part)
+      units -= part
+      audioSampleAccum += part - clockHz
+      emitAudioSample(clockHz: clockHz)
+    }
+    audioSampleAccum += units
+    accumulateBeep(units: units)
+  }
+
+  /// Credit `units` of the current output sample to the BEEP/SING state.
+  @inline(__always)
+  private func accumulateBeep(units: Int) {
+    if singSignal {
+      singUnits += units
+    } else if beepOn {
+      beepOnlyUnits += units
+    }
+  }
+
+  /// BEEP/SING level for the output sample just completed: the fraction of it
+  /// for which the speaker line was high. SING holds the line high; BEEP gates
+  /// a 2400Hz square wave, whose phase is sampled once per output sample.
+  private func takeBeepSample(clockHz: Int) -> Int {
+    defer {
+      singUnits = 0
+      beepOnlyUnits = 0
+    }
+    guard singUnits > 0 || beepOnlyUnits > 0 else {
+      beepPhase = 0.0
+      return 0
+    }
+    let squareHigh = beepPhase < 0.5  // 50% duty cycle
+    let highUnits = singUnits + (squareHigh ? beepOnlyUnits : 0)
+    beepPhase += Self.beepFrequency / Double(Self.sampleRate)
+    if beepPhase >= 1.0 { beepPhase -= 1.0 }
+    let duty = min(1.0, Float(highUnits) / Float(clockHz))
+    return Int(Self.beepLevel * FM.sampleScale * duty)
+  }
+
+  /// Produce one output sample.
+  private func emitAudioSample(clockHz: Int) {
+    // ADPCM-B decode/interpolate at audio output rate (fmgen
+    // ADPCMBMix runs at output `r`, with adplbase scaled to `r`).
+    advanceADPCM()
+    // Everything below only produces sound. ADPCM above stays: programs
+    // poll its EOS flag.
+    guard audioOutputEnabled else {
+      singUnits = 0
+      beepOnlyUnits = 0
+      return
+    }
+    generateFMSamples()
+    advanceRhythm()
+    let ssg = generateSSGSample()
+
+    let beepSample = takeBeepSample(clockHz: clockHz)
+
+    var (mixL, mixR) = mixOutputFrame(
+      fmLeft: fmOutputL,
+      fmRight: fmOutputR,
+      ssgSample: ssg,
+      adpcmSample: Int(adpcmOutputSample),
+      rhythmLeft: rhythmOutputL,
+      rhythmRight: rhythmOutputR,
+      beepSample: beepSample
+    )
+    var externalL = 0
+    var externalR = 0
+    if let source = externalSampleSource {
+      let (l, r) = source()
+      externalL = Int(l) >> Self.externalSampleShift
+      externalR = Int(r) >> Self.externalSampleShift
+      mixL = Self.storeSample16(mixL, externalL)
+      mixR = Self.storeSample16(mixR, externalR)
+    }
+
+    // Perform a requested delay-line clear here, on the thread that owns
+    // them, rather than in the `cdMixEnabled` setter.
+    if postProcessorResetRequested {
+      postProcessorResetRequested = false
+      resetPostProcessors()
+    }
+
+    var outL = Float(mixL) / FM.sampleScale
+    var outR = Float(mixR) / FM.sampleScale
+    if cdMixEnabled {
+      (outL, outR) = postProcessor.process(left: outL, right: outR)
+    }
+    audioBuffer.append(outL)
+    audioBuffer.append(outR)
+
+    if immersiveOutputEnabled {
+      let mask = debugOutputMask
+      let scale = FM.sampleScale
+
+      // Low-pass only: reverb is suppressed on the immersive path.
+      let cdMix = cdMixEnabled
+      func shaped(_ index: Int, _ l: Float, _ r: Float) -> (Float, Float) {
+        guard cdMix else { return (l, r) }
+        return spatialPostProcessors[index].process(left: l, right: r, reverb: false)
       }
 
-      var (mixL, mixR) = mixOutputFrame(
-        fmLeft: fmOutputL,
-        fmRight: fmOutputR,
-        ssgSample: ssg,
-        adpcmSample: Int(adpcmOutputSample),
-        rhythmLeft: rhythmOutputL,
-        rhythmRight: rhythmOutputR,
-        beepSample: beepSample
-      )
-      var externalL = 0
-      var externalR = 0
-      if let source = externalSampleSource {
-        let (l, r) = source()
-        externalL = Int(l) >> Self.externalSampleShift
-        externalR = Int(r) >> Self.externalSampleShift
-        mixL = Self.storeSample16(mixL, externalL)
-        mixR = Self.storeSample16(mixR, externalR)
-      }
+      // FM: stereo with original hardware panning, includes BEEP
+      let fmL = mask.contains(.fm) ? Self.saturate16(fmOutputL) : 0
+      let fmR = mask.contains(.fm) ? Self.saturate16(fmOutputR) : 0
+      let (fmOutL, fmOutR) = shaped(0, Float(fmL + beepSample) / scale,
+                                    Float(fmR + beepSample) / scale)
+      fmSpatialBuffer.append(fmOutL)
+      fmSpatialBuffer.append(fmOutR)
 
-      // Perform a requested delay-line clear here, on the thread that owns
-      // them, rather than in the `cdMixEnabled` setter.
-      if postProcessorResetRequested {
-        postProcessorResetRequested = false
-        resetPostProcessors()
-      }
+      // SSG: mono → stereo (same value both channels)
+      let ssgRaw: Float = mask.contains(.ssg)
+        ? Float(Int((ssg * 16384.0).rounded())) / scale
+        : 0
+      let (ssgOutL, ssgOutR) = shaped(1, ssgRaw, ssgRaw)
+      ssgSpatialBuffer.append(ssgOutL)
+      ssgSpatialBuffer.append(ssgOutR)
 
-      var outL = Float(mixL) / FM.sampleScale
-      var outR = Float(mixR) / FM.sampleScale
-      if cdMixEnabled {
-        (outL, outR) = postProcessor.process(left: outL, right: outR)
-      }
-      audioBuffer.append(outL)
-      audioBuffer.append(outR)
+      // ADPCM: stereo with original L/R pan from adpcmControl2
+      let adRawL = mask.contains(.adpcm) && (adpcmControl2 & 0x80) != 0
+        ? Float(Int(adpcmOutputSample)) / scale : 0
+      let adRawR = mask.contains(.adpcm) && (adpcmControl2 & 0x40) != 0
+        ? Float(Int(adpcmOutputSample)) / scale : 0
+      let (adOutL, adOutR) = shaped(2, adRawL, adRawR)
+      adpcmSpatialBuffer.append(adOutL)
+      adpcmSpatialBuffer.append(adOutR)
 
-      if immersiveOutputEnabled {
-        let mask = debugOutputMask
-        let scale = FM.sampleScale
+      // Rhythm: stereo with original per-instrument panning
+      let rhL = mask.contains(.rhythm) ? Self.saturate16(rhythmOutputL) : 0
+      let rhR = mask.contains(.rhythm) ? Self.saturate16(rhythmOutputR) : 0
+      let (rhOutL, rhOutR) = shaped(3, Float(rhL) / scale, Float(rhR) / scale)
+      rhythmSpatialBuffer.append(rhOutL)
+      rhythmSpatialBuffer.append(rhOutR)
 
-        // Low-pass only: reverb is suppressed on the immersive path.
-        let cdMix = cdMixEnabled
-        func shaped(_ index: Int, _ l: Float, _ r: Float) -> (Float, Float) {
-          guard cdMix else { return (l, r) }
-          return spatialPostProcessors[index].process(left: l, right: r, reverb: false)
-        }
-
-        // FM: stereo with original hardware panning, includes BEEP
-        let fmL = mask.contains(.fm) ? Self.saturate16(fmOutputL) : 0
-        let fmR = mask.contains(.fm) ? Self.saturate16(fmOutputR) : 0
-        let (fmOutL, fmOutR) = shaped(0, Float(fmL + beepSample) / scale,
-                                      Float(fmR + beepSample) / scale)
-        fmSpatialBuffer.append(fmOutL)
-        fmSpatialBuffer.append(fmOutR)
-
-        // SSG: mono → stereo (same value both channels)
-        let ssgRaw: Float = mask.contains(.ssg)
-          ? Float(Int((ssg * 16384.0).rounded())) / scale
-          : 0
-        let (ssgOutL, ssgOutR) = shaped(1, ssgRaw, ssgRaw)
-        ssgSpatialBuffer.append(ssgOutL)
-        ssgSpatialBuffer.append(ssgOutR)
-
-        // ADPCM: stereo with original L/R pan from adpcmControl2
-        let adRawL = mask.contains(.adpcm) && (adpcmControl2 & 0x80) != 0
-          ? Float(Int(adpcmOutputSample)) / scale : 0
-        let adRawR = mask.contains(.adpcm) && (adpcmControl2 & 0x40) != 0
-          ? Float(Int(adpcmOutputSample)) / scale : 0
-        let (adOutL, adOutR) = shaped(2, adRawL, adRawR)
-        adpcmSpatialBuffer.append(adOutL)
-        adpcmSpatialBuffer.append(adOutR)
-
-        // Rhythm: stereo with original per-instrument panning
-        let rhL = mask.contains(.rhythm) ? Self.saturate16(rhythmOutputL) : 0
-        let rhR = mask.contains(.rhythm) ? Self.saturate16(rhythmOutputR) : 0
-        let (rhOutL, rhOutR) = shaped(3, Float(rhL) / scale, Float(rhR) / scale)
-        rhythmSpatialBuffer.append(rhOutL)
-        rhythmSpatialBuffer.append(rhOutR)
-
-        // CD audio: already a finished recording, so not shaped.
-        cdSpatialBuffer.append(Float(externalL) / scale)
-        cdSpatialBuffer.append(Float(externalR) / scale)
-      }
+      // CD audio: already a finished recording, so not shaped.
+      cdSpatialBuffer.append(Float(externalL) / scale)
+      cdSpatialBuffer.append(Float(externalR) / scale)
     }
   }
 
