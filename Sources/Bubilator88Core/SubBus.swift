@@ -70,6 +70,9 @@ package final class SubBus: Bus {
     initializeHigherMemory()
   }
 
+  /// Whether the loaded DISK.ROM is cisc's pbios, the boot-only substitute.
+  package private(set) var isPBIOS = false
+
   /// Load DISK.ROM (up to 8KB).
   package func loadROM(_ data: [UInt8]) {
     initializeROMDefaults()
@@ -77,13 +80,50 @@ package final class SubBus: Bus {
     for i in 0..<size {
       romram[i] = data[i]
     }
+    isPBIOS = Self.containsPBIOSSignature(data)
+    if isPBIOS { initializePBIOSWorkArea() }
   }
 
   /// Reset pattern-initialized backing memory.
   package func reset() {
     initializeHigherMemory()
+    if isPBIOS { initializePBIOSWorkArea() }
     motorOn = [false, false, false, false]
     driveSelect = 0
+  }
+
+  private static let pbiosSignature = Array("pbios 88 disk".utf8)
+
+  static func containsPBIOSSignature(_ data: [UInt8]) -> Bool {
+    let n = pbiosSignature.count
+    let end = min(data.count, 0x2000)
+    guard end >= n else { return false }
+    for start in 0...(end - n) where data[start..<(start + n)].elementsEqual(pbiosSignature) {
+      return true
+    }
+    return false
+  }
+
+  /// Writes the work-area values the real DISK.ROM sets at reset, which pbios
+  /// never touches.
+  ///
+  /// Software that runs its own code on the sub-CPU can read DISK.ROM's work
+  /// area directly. XeGrader 体験版 uploads a transfer routine that picks its
+  /// source buffer from 7F17h/7F1Ah: with the real ROM 7F17h is 0 and it sends
+  /// the 5000h read buffer, but pbios leaves the power-on pattern there, the
+  /// routine sends garbage, and the title screen's decompressor runs away.
+  /// The values come from the real DISK.ROM's reset routine (007Eh-00C0h).
+  private func initializePBIOSWorkArea() {
+    for addr in stride(from: 0x7F00, to: 0x7F08, by: 2) {
+      romram[addr] = 0xF0  // 07F0h, four pointers
+      romram[addr + 1] = 0x07
+    }
+    romram[0x7F09] = 0x00
+    romram[0x7F17] = 0x00
+    romram[0x7F18] = 0xFF
+    for addr in 0x7F1B...0x7F1E { romram[addr] = 0x00 }
+    romram[0x7F20] = 0xC9  // RET
+    romram[0x7F40] = 0x00
   }
 
   static func initialByte(at mapped: Int) -> UInt8 {

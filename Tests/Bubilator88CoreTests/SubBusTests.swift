@@ -74,6 +74,56 @@ struct SubBusTests {
     #expect(bus.memRead(0x5000) == SubBus.initialByte(at: 0x5000))
   }
 
+  // MARK: - pbios Work Area
+
+  /// A DISK.ROM image carrying pbios's signature somewhere past the code.
+  private static func pbiosROM() -> [UInt8] {
+    var rom = Array(repeating: UInt8(0xFF), count: 0x800)
+    let signature = Array("pbios 88 disk   ".utf8)
+    rom.replaceSubrange(0x700..<(0x700 + signature.count), with: signature)
+    return rom
+  }
+
+  private static func expectRealROMWorkArea(_ bus: SubBus) {
+    for addr: UInt16 in stride(from: 0x7F00, to: 0x7F08, by: 2) {
+      #expect(bus.memRead(addr) == 0xF0)
+      #expect(bus.memRead(addr + 1) == 0x07)
+    }
+    #expect(bus.memRead(0x7F09) == 0x00)
+    #expect(bus.memRead(0x7F17) == 0x00)
+    #expect(bus.memRead(0x7F18) == 0xFF)
+    for addr: UInt16 in 0x7F1B...0x7F1E {
+      #expect(bus.memRead(addr) == 0x00)
+    }
+    #expect(bus.memRead(0x7F20) == 0xC9)
+    #expect(bus.memRead(0x7F40) == 0x00)
+  }
+
+  @Test func pbiosGetsRealROMWorkAreaOnLoad() {
+    let bus = SubBus()
+    bus.loadROM(Self.pbiosROM())
+    Self.expectRealROMWorkArea(bus)
+    // The rest of RAM keeps the power-on pattern.
+    #expect(bus.memRead(0x5000) == SubBus.initialByte(at: 0x5000))
+  }
+
+  @Test func pbiosGetsRealROMWorkAreaAfterReset() {
+    let bus = SubBus()
+    bus.loadROM(Self.pbiosROM())
+    bus.memWrite(0x7F17, value: 0x55)
+    bus.memWrite(0x7F20, value: 0x55)
+    bus.reset()
+    Self.expectRealROMWorkArea(bus)
+  }
+
+  @Test func realROMKeepsPowerOnPatternInWorkArea() {
+    let bus = SubBus()
+    bus.loadROM(Array(repeating: 0xFF, count: 0x2000))
+    bus.reset()
+    #expect(bus.memRead(0x7F17) == SubBus.initialByte(at: 0x7F17))
+    #expect(bus.memRead(0x7F20) == SubBus.initialByte(at: 0x7F20))
+  }
+
   // MARK: - I/O Routing
 
   @Test func fdcStatusRead() {
