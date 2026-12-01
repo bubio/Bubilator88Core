@@ -12,6 +12,7 @@ private final class TypedHost {
   /// What the after-frame callback saw: "frame" then "after" per frame.
   var events: [String] = []
   var writeProtect: (drive: Int32, protected: Int32)?
+  var extRAMCards: Int32?
 }
 
 private let machine: B88MCPExecute = { _, action, data, _ in _ = action?(data) }
@@ -53,6 +54,9 @@ private let frameAfter: B88MCPRunFrameAfter = { user, predicate, data, after, af
 private let writeProtect: B88MCPSetWriteProtect = { user, drive, protected, _ in
   Unmanaged<TypedHost>.fromOpaque(user!).takeUnretainedValue().writeProtect = (drive, protected)
 }
+private let extRAM: B88MCPSetExtRAM = { user, cards, _ in
+  Unmanaged<TypedHost>.fromOpaque(user!).takeUnretainedValue().extRAMCards = cards
+}
 private let file: B88MCPStateFile = { _, _, _ in }
 
 @Suite("Typed C ABI Automation Host")
@@ -68,6 +72,7 @@ struct CApiTypedAutomationTests {
     if extras {
       #expect(b88_mcp_app_session_set_frame_after(session, frameAfter) == 1)
       #expect(b88_mcp_app_session_set_write_protect(session, writeProtect) == 1)
+      #expect(b88_mcp_app_session_set_ext_ram(session, extRAM) == 1)
     }
     if let disk = D88Disk.createFormatted(type: .twoD).serialize() {
       _ = disk.withUnsafeBufferPointer { b88_mount_disk(context, 0, $0.baseAddress, Int32($0.count), 0) }
@@ -139,6 +144,22 @@ struct CApiTypedAutomationTests {
       _ = try call(s, "tools/call", ["name": "set_write_protect", "arguments": ["drive": 1, "protected": true]])
       #expect(h.writeProtect?.drive == 0)
       #expect(h.writeProtect?.protected == 1)
+    }
+  }
+
+  @Test func extRAMGoesThroughTheAppBeforeTheReset() throws {
+    try withSession(extras: true) { s, h in
+      _ = try call(s, "tools/call", ["name": "reset", "arguments": ["ext_ram": "1mb"]])
+      #expect(h.extRAMCards == 8)
+      #expect(h.clock == -1)
+    }
+  }
+
+  @Test func extRAMFailsWithoutItsCallback() throws {
+    try withSession { s, h in
+      let reply = try call(s, "tools/call", ["name": "reset", "arguments": ["ext_ram": "1mb"]])
+      #expect(reply["result"]?["isError"] == true)
+      #expect(h.clock == -2)
     }
   }
 

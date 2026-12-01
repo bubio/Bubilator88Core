@@ -15,11 +15,13 @@ import Logging
 
 let usage = """
 usage: bubilator88-mcp [--rom-dir DIR] [--mode MODE] [--clock 4mhz|8mhz]
+                       [--ext-ram none|128kb|1mb]
                        [--disk FILE[:IMAGE]] [--disk2 FILE[:IMAGE]]
 
   --rom-dir DIR  BIOS ROMs (N88.ROM and the rest). Default: \(BIOSDirectory.defaultDirectory.path)
   --mode MODE    \(BootMode.allCases.map(\.rawValue).joined(separator: ", ")). Default n88-v2.
   --clock        CPU clock. Default 4mhz.
+  --ext-ram      Extended RAM. Default 128kb.
   --disk         D88 image for drive 1 (booted at start); IMAGE picks one in a multi-image file.
   --disk2        D88 image for drive 2.
 """
@@ -38,6 +40,7 @@ LoggingSystem.bootstrap { label in
 var romDirectory = BIOSDirectory.defaultDirectory
 var mode = BootMode.n88v2
 var clock8MHz = false
+var extRAM = ExtendedRAM.kb128
 var disks: [Int: (path: String, image: Int)] = [:]
 
 func diskArgument(_ text: String) -> (path: String, image: Int) {
@@ -68,6 +71,11 @@ while !arguments.isEmpty {
     case "8mhz": clock8MHz = true
     default: fail("--clock takes 4mhz or 8mhz.")
     }
+  case "--ext-ram":
+    guard let parsed = ExtendedRAM(rawValue: value.lowercased()) else {
+      fail("--ext-ram takes none, 128kb or 1mb.")
+    }
+    extRAM = parsed
   case "--disk": disks[0] = diskArgument(value)
   case "--disk2": disks[1] = diskArgument(value)
   default: fail("Unknown option \(option).\n\(usage)")
@@ -76,7 +84,8 @@ while !arguments.isEmpty {
 
 let host: PC88AutomationHost
 do {
-  host = try PC88AutomationHost(romDirectory: romDirectory, mode: mode, clock8MHz: clock8MHz)
+  host = try PC88AutomationHost(romDirectory: romDirectory, mode: mode, clock8MHz: clock8MHz,
+                                extRAMCards: extRAM.cards)
   for (drive, disk) in disks.sorted(by: { $0.key < $1.key }) {
     let url = URL(fileURLWithPath: disk.path)
     _ = try host.mountDisk(drive: drive, url: url, imageIndex: disk.image, writeProtected: false)
