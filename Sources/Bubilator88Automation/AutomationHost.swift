@@ -44,6 +44,11 @@ public protocol AutomationHost: AnyObject {
   /// machine before a cold reset.
   func reset(cold: Bool, mode: BootMode?, clock8MHz: Bool?) throws
 
+  /// `reset(cold:mode:clock8MHz:)` that may also change the extended RAM
+  /// fitted, as a number of 128KB cards (see `ExtendedRAM`), before a cold
+  /// reset. The default implementation throws when `extRAMCards` is given.
+  func reset(cold: Bool, mode: BootMode?, clock8MHz: Bool?, extRAMCards: Int?) throws
+
   /// Mount image `imageIndex` of the disk file at `url` in `drive` (0 or 1).
   /// Returns the image's name.
   func mountDisk(drive: Int, url: URL, imageIndex: Int, writeProtected: Bool) throws -> String
@@ -141,6 +146,38 @@ public extension AutomationHost {
 
   var cdName: String? { nil }
   var tapeName: String? { nil }
+}
+
+public extension AutomationHost {
+  func reset(cold: Bool, mode: BootMode?, clock8MHz: Bool?, extRAMCards: Int?) throws {
+    guard extRAMCards == nil else {
+      throw AutomationError("This host cannot change the extended RAM.")
+    }
+    try reset(cold: cold, mode: mode, clock8MHz: clock8MHz)
+  }
+}
+
+/// The extended RAM sizes the app offers, by the names the tools use.
+public enum ExtendedRAM: String, CaseIterable, Sendable {
+  case none
+  case kb128 = "128kb"
+  case mb1 = "1mb"
+
+  /// The number of 128KB cards, as `PC88.installExtRAM(cards:banksPerCard:)`
+  /// and `PC88.extRAMCards` count them.
+  public var cards: Int {
+    switch self {
+    case .none: 0
+    case .kb128: 1
+    case .mb1: 8
+    }
+  }
+
+  /// The size `cards` cards make, nil for a count the app does not offer.
+  public init?(cards: Int) {
+    guard let size = Self.allCases.first(where: { $0.cards == cards }) else { return nil }
+    self = size
+  }
 }
 
 public extension AutomationHost {

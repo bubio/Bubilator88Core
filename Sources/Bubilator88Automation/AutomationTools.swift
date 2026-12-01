@@ -111,7 +111,7 @@ public final class AutomationTools {
     },
     tool("reset", """
     Reset the machine. A cold reset (the default) is a power cycle and may change \
-    the BASIC mode and clock first; a warm reset is the RESET button and keeps memory. \
+    the BASIC mode, clock and extended RAM first; a warm reset is the RESET button and keeps memory. \
     With a disk in drive 1 a cold reset boots it. In the app a cold reset is its \
     Power Cycle command and a warm reset its Reset command.
     """, [
@@ -119,6 +119,8 @@ public final class AutomationTools {
       "mode": ["type": "string", "enum": .array(BootMode.allCases.map { .string($0.rawValue) }),
                "description": "BASIC mode for a cold reset."],
       "clock": ["type": "string", "enum": ["4mhz", "8mhz"], "description": "CPU clock for a cold reset."],
+      "ext_ram": ["type": "string", "enum": .array(ExtendedRAM.allCases.map { .string($0.rawValue) }),
+                  "description": "Extended RAM fitted for a cold reset. A new size starts empty."],
     ]) { tools, args in
       try tools.reset(args)
     },
@@ -405,6 +407,8 @@ public final class AutomationTools {
       return [
         "mode": pc88.bootMode.map { .string($0.rawValue) } ?? .null,
         "clock": pc88.clock8MHz ? "8mhz" : "4mhz",
+        "ext_ram": ExtendedRAM(cards: pc88.extRAMCards).map { .string($0.rawValue) }
+          ?? .string("\(pc88.extRAMCards * 128)kb"),
         "frame_rate": .number((pc88.frameRate * 100).rounded() / 100),
         "real_time": .bool(realTime),
         "debugger": .string(runState),
@@ -444,11 +448,17 @@ public final class AutomationTools {
       default: throw AutomationError("Unknown clock \(name); use 4mhz or 8mhz.")
       }
     }
-    if warm, mode != nil || clock != nil {
-      throw AutomationError("mode and clock apply to a cold reset only.")
+    let extRAM = try args.string("ext_ram").map { name -> ExtendedRAM in
+      guard let size = ExtendedRAM(rawValue: name.lowercased()) else {
+        throw AutomationError("Unknown ext_ram \(name); use none, 128kb or 1mb.")
+      }
+      return size
+    }
+    if warm, mode != nil || clock != nil || extRAM != nil {
+      throw AutomationError("mode, clock and ext_ram apply to a cold reset only.")
     }
     pasteQueue.cancel { _ in }
-    try host.reset(cold: !warm, mode: mode, clock8MHz: clock)
+    try host.reset(cold: !warm, mode: mode, clock8MHz: clock, extRAMCards: extRAM?.cards)
     try withMachine { $0.releaseAllKeys() }
     return ToolResult([.text(warm ? "Warm reset." : "Cold reset.")])
   }

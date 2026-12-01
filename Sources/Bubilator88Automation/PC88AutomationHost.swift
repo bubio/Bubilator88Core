@@ -24,14 +24,15 @@ public final class PC88AutomationHost: AutomationHost {
   /// A machine loaded from the BIOS files in `romDirectory` (see
   /// `BIOSDirectory`), booted cold in `mode`, with sound synthesis off and
   /// the calendar following emulated time so runs repeat exactly.
+  /// `extRAMCards` replaces the 128KB of extended RAM `BIOSDirectory` fits.
   public convenience init(romDirectory: URL, mode: BootMode = .n88v2,
-                          clock8MHz: Bool = false) throws {
+                          clock8MHz: Bool = false, extRAMCards: Int? = nil) throws {
     let pc88 = PC88()
     try BIOSDirectory.load(into: pc88, from: romDirectory)
     pc88.audioOutputEnabled = false
     BootSnapshot.installEmulatedClock(pc88.machine)
     self.init(pc88: pc88)
-    try reset(cold: true, mode: mode, clock8MHz: clock8MHz)
+    try reset(cold: true, mode: mode, clock8MHz: clock8MHz, extRAMCards: extRAMCards)
   }
 
   public func withMachine<T>(_ body: (PC88) throws -> T) throws -> T {
@@ -64,6 +65,18 @@ public final class PC88AutomationHost: AutomationHost {
   }
 
   public func reset(cold: Bool, mode: BootMode?, clock8MHz: Bool?) throws {
+    try reset(cold: cold, mode: mode, clock8MHz: clock8MHz, extRAMCards: nil)
+  }
+
+  public func reset(cold: Bool, mode: BootMode?, clock8MHz: Bool?, extRAMCards: Int?) throws {
+    if let extRAMCards {
+      guard cold else { throw AutomationError("The extended RAM changes at a cold reset only.") }
+      // Fitting replaces the contents, so only when the size changes; the
+      // cold reset clears them anyway.
+      if pc88.extRAMCards != extRAMCards {
+        pc88.installExtRAM(cards: extRAMCards, banksPerCard: 4)
+      }
+    }
     // As the app does: the drive is fitted while a CD is in, so the CD
     // boots, and taken away once it is out, so the disks and BASIC do.
     pc88.cdDriveInstalled = pc88.isCDMounted

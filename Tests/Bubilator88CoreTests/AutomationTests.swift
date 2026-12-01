@@ -295,6 +295,30 @@ struct AutomationTests {
     #expect(f.call("reset", ["warm": true, "mode": "n-basic"])["isError"] == true)
   }
 
+  @Test func coldResetChangesExtendedRAM() throws {
+    let f = try Fixture()
+    for (name, cards) in [("1mb", 8), ("none", 0), ("128kb", 1)] {
+      #expect(f.call("reset", ["ext_ram": .string(name)])["isError"] == false)
+      #expect(f.host.pc88.extRAMCards == cards)
+      #expect(f.text("status").contains(#""ext_ram":"\#(name)""#))
+    }
+    #expect(f.call("reset", ["warm": true, "ext_ram": "1mb"])["isError"] == true)
+    #expect(f.call("reset", ["ext_ram": "2mb"])["isError"] == true)
+    #expect(f.host.pc88.extRAMCards == 1)
+  }
+
+  @Test func headlessHostStartsWithTheExtendedRAMAsked() throws {
+    let pc88 = PC88()
+    pc88.loadROM(.n88Basic, data: [UInt8](repeating: 0, count: 0x8000))
+    let host = PC88AutomationHost(pc88: pc88)
+    try host.reset(cold: true, mode: nil, clock8MHz: nil, extRAMCards: 8)
+    #expect(pc88.extRAMCards == 8)
+    #expect(throws: AutomationError.self) {
+      try host.reset(cold: false, mode: nil, clock8MHz: nil, extRAMCards: 0)
+    }
+    #expect(pc88.extRAMCards == 8)
+  }
+
   @Test func addressesAcceptHexSpellings() {
     #expect(Arguments.parseAddress("0xC000") == 0xC000)
     #expect(Arguments.parseAddress("C000H") == 0xC000)

@@ -484,7 +484,19 @@ func setupMachine(dipSw1: UInt8 = 0xC3, dipSw2: UInt8 = 0x79) -> Machine {
       machine.loadN88ExtROM(bank: bank, data: Array(data))
     }
   }
-  machine.installExtRAM()
+  // BOOTTEST_EXTRAM=none|128kb|1mb picks the extended RAM; 128kb by default,
+  // as in the app.
+  let extRAMCards: Int
+  switch ProcessInfo.processInfo.environment["BOOTTEST_EXTRAM"]?.lowercased() {
+  case nil, "", "128kb": extRAMCards = 1
+  case "none": extRAMCards = 0
+  case "1mb": extRAMCards = 8
+  case let other?:
+    FileHandle.standardError.write(
+      Data("warning: BOOTTEST_EXTRAM=\(other) は none / 128kb / 1mb のどれでもないので 128kb にします\n".utf8))
+    extRAMCards = 1
+  }
+  machine.installExtRAM(cards: extRAMCards)
   machine.clock8MHz = (ProcessInfo.processInfo.environment["CLOCK_4MHZ"] == nil)
   if let oc = ProcessInfo.processInfo.environment["BOOTTEST_CPU_OVERCLOCK"], let n = Int(oc) {
     machine.cpuOverclock = n

@@ -37,6 +37,10 @@ public typealias B88MCPRunFrameAfter = @convention(c) (UnsafeMutableRawPointer?,
 /// drive: 0/1, protected: 0/1. Use the app's normal write-protect command, so
 /// its drive state, menus and save states follow.
 public typealias B88MCPSetWriteProtect = @convention(c) (UnsafeMutableRawPointer?, Int32, Int32, UnsafeMutableRawPointer?) -> Void
+/// cards: extended RAM in 128KB cards, 0, 1 or 8. Change the app's setting
+/// only; the B88MCPReset call that follows (always cold) fits it, as the
+/// app's own reset does after the setting changes.
+public typealias B88MCPSetExtRAM = @convention(c) (UnsafeMutableRawPointer?, Int32, UnsafeMutableRawPointer?) -> Void
 
 private final class AppHostResult {
   var error: String?
@@ -88,6 +92,7 @@ private final class TypedAppAutomationHost: CAppSessionHost {
   /// Optional callbacks added after the factory; nil keeps the defaults.
   var frameAfter: B88MCPRunFrameAfter?
   var writeProtect: B88MCPSetWriteProtect?
+  var extRAM: B88MCPSetExtRAM?
   // Sessions are serial. Reuse this small result cell; hot callbacks allocate
   // neither a JSON payload nor an output byte buffer.
   private let result = AppHostResult()
@@ -194,6 +199,14 @@ private final class TypedAppAutomationHost: CAppSessionHost {
     }
     try call { resetMachine(user, cold ? 1 : 0, modeValue, clock8MHz.map { $0 ? 1 : 0 } ?? -1, $0) }
   }
+  func reset(cold: Bool, mode: BootMode?, clock8MHz: Bool?, extRAMCards: Int?) throws {
+    if let extRAMCards {
+      guard cold else { throw AutomationError("The extended RAM changes at a cold reset only.") }
+      guard let extRAM else { throw AutomationError("This host cannot change the extended RAM.") }
+      try call { extRAM(user, Int32(extRAMCards), $0) }
+    }
+    try reset(cold: cold, mode: mode, clock8MHz: clock8MHz)
+  }
   func mountDisk(drive: Int, url: URL, imageIndex: Int, writeProtected: Bool) throws -> String {
     try url.path.withCString { path in
       try call { mount(user, Int32(drive), path, Int32(imageIndex), writeProtected ? 1 : 0, $0) }
@@ -252,6 +265,17 @@ public func b88_mcp_app_session_set_write_protect(_ session: UnsafeMutableRawPoi
                                                   _ callback: B88MCPSetWriteProtect?) -> Int32 {
   guard let host = typedHost(session) else { return 0 }
   host.writeProtect = callback
+  return 1
+}
+
+/// Give a typed app session its extended RAM callback, B88MCPSetExtRAM.
+/// Same rules as b88_mcp_app_session_set_frame_after. Without it the reset
+/// tool's ext_ram fails.
+@_cdecl("b88_mcp_app_session_set_ext_ram")
+public func b88_mcp_app_session_set_ext_ram(_ session: UnsafeMutableRawPointer?,
+                                            _ callback: B88MCPSetExtRAM?) -> Int32 {
+  guard let host = typedHost(session) else { return 0 }
+  host.extRAM = callback
   return 1
 }
 
