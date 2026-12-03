@@ -1,7 +1,7 @@
-// VGMFile.swift — reads a YM2608 VGM stream for playback.
+// VGMFile.swift — reads an OPN or OPNA VGM stream for playback.
 
-/// A VGM 1.51–1.71 file whose only sound chip is one YM2608, parsed into
-/// register writes, waits and ADPCM uploads.
+/// A VGM 1.51–1.71 file whose only sound chip is one YM2203 or YM2608,
+/// parsed into register writes, waits and ADPCM uploads.
 ///
 /// The input is the uncompressed file: `.vgz` is gzip, which the caller
 /// expands first (the core builds on Windows too and carries no zlib).
@@ -53,8 +53,9 @@ public struct VGMFile: Sendable {
     }
   }
 
-  /// The YM2608 input clock in Hz.
+  /// The sound chip input clock in Hz.
   public let clockHz: Int
+  let usesYM2203: Bool
   public let events: [Event]
   /// Index in `events` where playback continues after the end, or `nil`
   /// when the file does not loop.
@@ -71,10 +72,10 @@ public struct VGMFile: Sendable {
     loopStart == nil ? samples : samples + max(0, loops) * loopSamples
   }
 
-  /// Header fields of chips other than the YM2608. Any non-zero clock among
-  /// them means the file needs a chip this reader cannot play.
+  /// Clock fields of unsupported chips. A non-zero value means the file
+  /// needs another sound chip.
   private static let otherChipClocks = [
-    0x0C, 0x10, 0x2C, 0x30, 0x38, 0x40, 0x44, 0x4C, 0x50, 0x54, 0x58, 0x5C,
+    0x0C, 0x10, 0x2C, 0x30, 0x38, 0x40, 0x4C, 0x50, 0x54, 0x58, 0x5C,
     0x60, 0x64, 0x68, 0x6C, 0x70, 0x74, 0x80, 0x84, 0x88, 0x8C, 0x90, 0x98,
     0x9C, 0xA0, 0xA4, 0xA8, 0xAC, 0xB0, 0xB4, 0xB8, 0xC0, 0xC4, 0xC8, 0xCC,
     0xD0, 0xD8, 0xDC, 0xE0,
@@ -91,16 +92,11 @@ public struct VGMFile: Sendable {
     let start = try reader.offset(at: 0x34, defaultValue: 0x40)
     let gd3 = try reader.offset(at: 0x14, defaultValue: 0)
     let loopOffset = try reader.offset(at: 0x1C, defaultValue: 0)
-    guard end <= bytes.count, start >= 0x4C, start < end,
+    guard end <= bytes.count, start >= 0x48, start < end,
           gd3 == 0 || (gd3 >= start && gd3 < end) else {
       throw .invalid("header offsets")
     }
 
-    // Bit 31 marks a second chip, which also puts the value out of range.
-    let clock = try reader.u32(at: 0x48)
-    guard (YM2608Renderer.sampleRate...16_000_000).contains(clock) else {
-      throw .unsupported("requires one YM2608")
-    }
     // 1.70 moved the end of the header to the extra-header offset.
     let headerEnd = version >= 0x170 && start >= 0xC0
       ? try reader.offset(at: 0xBC, defaultValue: start)
@@ -108,6 +104,15 @@ public struct VGMFile: Sendable {
     guard headerEnd >= min(start, 0xC0), headerEnd <= start else {
       throw .invalid("extra header offset")
     }
+    let opnClock = try reader.u32(at: 0x44)
+    let opnaClock = headerEnd >= 0x4C ? try reader.u32(at: 0x48) : 0
+    guard opnClock == 0 || opnaClock == 0 else { throw .unsupported("another sound chip") }
+    let clock = opnClock == 0 ? opnaClock : opnClock
+    // The range check also excludes the dual-chip flag in bit 30.
+    guard (YM2608Renderer.sampleRate...16_000_000).contains(clock) else {
+      throw .unsupported("requires one YM2203 or YM2608")
+    }
+    usesYM2203 = opnClock != 0
     for field in Self.otherChipClocks where field + 4 <= headerEnd {
       guard try reader.u32(at: field) == 0 else { throw .unsupported("another sound chip") }
     }
@@ -130,7 +135,7 @@ public struct VGMFile: Sendable {
       let command = try reader.byte()
       var wait = 0
       switch command {
-      case 0x56, 0x57:
+      case 0x55 where usesYM2203, 0x56 where !usesYM2203, 0x57 where !usesYM2203:
         parsed.append(.write(secondary: command == 0x57,
                              register: try reader.byte(), value: try reader.byte()))
       case 0x61:
@@ -143,7 +148,7 @@ public struct VGMFile: Sendable {
         wait = Int(command & 0x0F) + 1
       case 0x66:
         ended = true
-      case 0x67:
+      case 0x67 where !usesYM2203:
         parsed.append(try Self.dataBlock(&reader))
       default:
         throw .unsupported("command 0x\(String(command, radix: 16))")

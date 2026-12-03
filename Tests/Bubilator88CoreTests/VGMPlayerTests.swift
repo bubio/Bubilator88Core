@@ -52,6 +52,62 @@ import Testing
     }
   }
 
+  private static func opnVGM(_ commands: [UInt8], headerSize: Int = 0x48) -> [UInt8] {
+    var bytes = Array(vgm(commands).prefix(headerSize)) + commands
+    func put(_ value: UInt32, at offset: Int) {
+      for i in 0..<4 { bytes[offset + i] = UInt8(truncatingIfNeeded: value >> (8 * i)) }
+    }
+    put(UInt32(bytes.count - 4), at: 4)
+    put(UInt32(headerSize - 0x34), at: 0x34)
+    put(4_000_000, at: 0x44)
+    if headerSize >= 0x4C { put(0, at: 0x48) }
+    return bytes
+  }
+
+  @Test func playsYM2203SSGAtItsDeclaredClock() throws {
+    // With a tone period of 125 at 4 MHz, channel A emits 1 kHz.
+    let bytes = Self.opnVGM([0x55, 0, 125, 0x55, 7, 0x3E, 0x55, 8, 15, 0x61, 0x44, 0xAC, 0x66])
+    let file = try VGMFile(bytes: bytes)
+    #expect(file.clockHz == 4_000_000)
+    let pcm = try VGMPlayer(file: file).render(maxFrames: 44_100)
+    #expect(pcm.count == 88_200)
+    #expect((999...1001).contains(Self.risingEdges(in: pcm)))
+    #expect(stride(from: 0, to: pcm.count, by: 2).allSatisfy { pcm[$0] == pcm[$0 + 1] })
+  }
+
+  @Test func changesYM2203PrescalerDuringPlayback() throws {
+    let tone: [UInt8] = [0x55, 0, 125, 0x55, 7, 0x3E, 0x55, 8, 15]
+    let wait: [UInt8] = [0x61, 0x44, 0xAC]
+    var commands = tone + wait
+    for register: UInt8 in [0x2E, 0x2F, 0x2E, 0x2D] {
+      commands += [0x55, register, 0] + wait
+    }
+    let file = try VGMFile(bytes: Self.opnVGM(commands + [0x66]))
+    let player = try VGMPlayer(file: file)
+    for expected in [1000, 2000, 4000, 4000, 1000] {
+      let edges = Self.risingEdges(in: player.render(maxFrames: 44_100))
+      #expect(abs(edges - expected) <= 1)
+    }
+    #expect(player.isFinished)
+  }
+
+  private static func risingEdges(in pcm: [Float]) -> Int {
+    stride(from: 2, to: pcm.count, by: 2).reduce(into: 0) { count, index in
+      if pcm[index - 2] <= 0 && pcm[index] > 0 { count += 1 }
+    }
+  }
+
+  @Test func rejectsCommandsForOtherChipsInYM2203Files() {
+    for command: UInt8 in [0x56, 0x57, 0xA5, 0x67] {
+      #expect(throws: VGMFile.ReadError.unsupported("command 0x" + String(command, radix: 16))) {
+        try VGMFile(bytes: Self.opnVGM([command, 0, 0, 0x66], headerSize: 0x80))
+      }
+    }
+    var dual = Self.opnVGM([0x66])
+    dual[0x47] |= 0x40
+    #expect(throws: VGMFile.ReadError.self) { try VGMFile(bytes: dual) }
+  }
+
   @Test func gd3PrefersEnglishThenJapanese() throws {
     var data = Self.vgm([0x70, 0x66])
     func bytes(_ word: UInt32) -> [UInt8] { (0..<4).map { UInt8(truncatingIfNeeded: word >> (8 * $0)) } }

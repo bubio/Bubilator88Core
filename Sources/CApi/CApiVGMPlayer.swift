@@ -1,13 +1,13 @@
-// CApiVGMPlayer.swift — C ABI for playing YM2608 VGM files (`VGMPlayer`).
+// CApiVGMPlayer.swift — C ABI for playing YM2203 and YM2608 VGM files (`VGMPlayer`).
 //
 // Independent of a machine: a player handle owns its own synthesizer.
 
 import Bubilator88Core
 
 /// Parse an uncompressed VGM file of `len` bytes and return a player
-/// handle, or null if the file is damaged or needs a chip other than one
-/// YM2608. `loops` is how many times a looped file repeats its loop.
-/// Release the handle with `b88_vgm_player_close`.
+/// handle, or null if the file is damaged or needs more than one chip or a chip
+/// other than the YM2203 or YM2608. `loops` sets the number of repeats
+/// after the first pass. Release the handle with `b88_vgm_player_close`.
 @_cdecl("b88_vgm_player_open")
 public func b88_vgm_player_open(_ data: UnsafePointer<UInt8>?, _ len: Int32,
                                 _ loops: Int32) -> UnsafeMutableRawPointer? {

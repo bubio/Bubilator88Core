@@ -1,4 +1,4 @@
-// VGMPlayer.swift — renders a VGMFile through a standalone YM2608.
+// VGMPlayer.swift — renders a VGMFile through a standalone OPN-family synthesizer.
 
 /// Plays a `VGMFile` into interleaved stereo Float32 at 44.1kHz.
 ///
@@ -24,7 +24,7 @@ public final class VGMPlayer {
     self.file = file
     loopsLeft = file.loopStart == nil ? 0 : max(0, loops)
     totalFrames = file.samples(loops: loops)
-    renderer = try YM2608Renderer(clockHz: file.clockHz)
+    renderer = try YM2608Renderer(clockHz: file.clockHz, usesYM2203: file.usesYM2203)
   }
 
   /// Load one of the six rhythm samples (BD, SD, TOP, HH, TOM, RIM), as
