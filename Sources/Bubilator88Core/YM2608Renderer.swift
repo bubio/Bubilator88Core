@@ -21,11 +21,15 @@ public final class YM2608Renderer {
   private var cycles = 0
 
   /// The input clock is the external master clock in Hz.
-  public init(clockHz: Int) throws {
+  public convenience init(clockHz: Int) throws {
+    try self.init(clockHz: clockHz, usesYM2203: false)
+  }
+
+  init(clockHz: Int, usesYM2203: Bool) throws {
     guard (Self.sampleRate...16_000_000).contains(clockHz) else { throw ConfigurationError.invalidClock }
     self.clockHz = clockHz
     chip.reset()
-    chip.configureStandaloneClock(clockHz)
+    chip.configureStandaloneClock(clockHz, usesYM2203: usesYM2203)
   }
 
   public func write(port: Port, register: UInt8, value: UInt8) {

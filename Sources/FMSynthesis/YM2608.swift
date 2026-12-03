@@ -130,13 +130,16 @@ package final class YM2608 {
   // MARK: - Timer Constants
 
   /// Timer A: 72 OPNA clocks × clockRatio CPU T-states per tick
-  var timerATStatesPerTick: Int { 72 * clockRatio }
+  var timerATStatesPerTick: Int { fmTStatesPerSample }
 
   /// Timer B: 1152 OPNA clocks × clockRatio CPU T-states per tick
-  var timerBTStatesPerTick: Int { 1152 * clockRatio }
+  var timerBTStatesPerTick: Int { 16 * fmTStatesPerSample }
 
-  /// FM sample period: 72 OPNA clocks × clockRatio CPU T-states
-  package var fmTStatesPerSample: Int { 72 * clockRatio }
+  /// FM sample period in machine T-states or standalone master-clock ticks.
+  package var fmTStatesPerSample: Int {
+    if let prescale = standaloneOPNPrescale { return 12 * prescale }
+    return 72 * clockRatio
+  }
 
   /// SSG clock divider: OPNA/4 prescaler × /4 internal = 16 OPNA clocks × clockRatio
   var ssgDivider: Int { 16 * clockRatio }
@@ -516,23 +519,48 @@ package final class YM2608 {
   private var ssgNoiseBase = YM2608.ssgNoisePeriodBase
   private var ssgEnvelopeBase = YM2608.ssgEnvelopePeriodBase
   private var adpcmBase = YM2608.adpcmPlaybackBase
+  private var standaloneOPNPrescale: Int?
 
   package init() {}
 
   /// Set the external master clock for standalone synthesis after reset.
-  package func configureStandaloneClock(_ masterClock: Int) {
+  package func configureStandaloneClock(_ masterClock: Int, usesYM2203: Bool) {
     cpuClockHz = masterClock
+    if usesYM2203 {
+      setStandaloneOPNPrescale(6)
+      return
+    }
+
     let clock = masterClock / 2
     fmSynth.setRatio(clock: clock, rate: Self.sampleRate)
-    let ssgClock = Int64(clock / 4)
+    setStandaloneSSGClock(clock / 4)
+    adpcmBase = Self.adpcmFixedPointUnit * (clock / 72) / Self.sampleRate
+    updateADPCMPlaybackDelta()
+  }
+
+  private func setStandaloneOPNPrescale(_ prescale: Int) {
+    standaloneOPNPrescale = prescale
+    // The shared FM engine divides its input clock by 72. OPN divides
+    // the master clock by 12 times the selected prescale.
+    fmSynth.setRatio(clock: cpuClockHz * (6 / prescale), rate: Self.sampleRate)
+    for channel in 0..<3 {
+      for slot in 0..<4 { fmSynth.ch[channel].op[slot].paramChanged = true }
+    }
+
+    // The OPN SSG runs at master clock / 16, / 8 or / 4 internally.
+    // The shared SSG input is four times that internal sample clock.
+    let ssgDivider = prescale == 6 ? 4 : (prescale == 3 ? 2 : 1)
+    setStandaloneSSGClock(cpuClockHz / ssgDivider)
+  }
+
+  private func setStandaloneSSGClock(_ clock: Int) {
+    let ssgClock = Int64(clock)
     ssgToneBase = UInt32((1 << (Self.ssgToneShift - 2)) * ssgClock / Int64(Self.sampleRate))
     ssgNoiseBase = UInt32((1 << (Self.ssgNoiseShift - 2)) * ssgClock / Int64(Self.sampleRate))
     ssgEnvelopeBase = UInt32((1 << (Self.ssgEnvShift - 2)) * ssgClock / Int64(Self.sampleRate))
-    adpcmBase = Self.adpcmFixedPointUnit * (clock / 72) / Self.sampleRate
     for channel in 0..<3 { updateSSGToneStep(channel) }
     updateSSGNoiseStep()
     updateSSGEnvelopeStep()
-    updateADPCMPlaybackDelta()
   }
 
   /// Reset to power-on state.
@@ -1475,12 +1503,31 @@ package final class YM2608 {
   /// Write port 0x44: address select (SSG + FM ch1-3)
   package func writeAddr(_ value: UInt8) {
     selectedAddr = value
+    if let prescale = standaloneOPNPrescale {
+      switch value {
+      case 0x2D: setStandaloneOPNPrescale(6)
+      case 0x2E where prescale == 6: setStandaloneOPNPrescale(3)
+      case 0x2F: setStandaloneOPNPrescale(2)
+      default: break
+      }
+    }
   }
 
   /// Write port 0x45: data write (SSG + FM ch1-3)
   package func writeData(_ value: UInt8) {
     registers[Int(selectedAddr)] = value
     armBusyStatus()
+    if standaloneOPNPrescale != nil {
+      switch selectedAddr {
+      case 0x00...0x0D, 0x24...0x27, 0x30...0xB2:
+        break
+      case 0x28:
+        handleKeyOnOff(value: value & ~0x04)
+        return
+      default:
+        return
+      }
+    }
     handleRegisterWrite(addr: selectedAddr, value: value)
   }
 
