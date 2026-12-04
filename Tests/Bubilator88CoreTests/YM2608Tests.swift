@@ -37,23 +37,89 @@ struct YM2608Tests {
     #expect(ym.readExtData() == 0xCD)
   }
 
-  @Test("Status busy flag is asserted for about 10us after data writes")
-  func busyFlagTracksRecentDataWrites() {
+  /// How long BUSY stays up, in φM cycles. At the 8 MHz CPU clock one φM
+  /// cycle is one T-state.
+  private func busyCycles(_ ym: YM2608) -> Int {
+    var cycles = 0
+    while ym.readStatus() & 0x80 != 0 && cycles < 10_000 {
+      ym.tick(tStates: 1)
+      cycles += 1
+    }
+    return cycles
+  }
+
+  /// YM2608 application manual §1-5, waiting time after a data write.
+  @Test("BUSY after a data write follows the manual's wait table", arguments: [
+    (false, UInt8(0x00), 0),    // SSG
+    (false, UInt8(0x0D), 0),
+    (false, UInt8(0x10), 576),  // rhythm key on
+    (false, UInt8(0x11), 83),   // rhythm level
+    (false, UInt8(0x1D), 83),
+    (false, UInt8(0x22), 83),   // FM common
+    (false, UInt8(0x30), 83),   // FM operator
+    (false, UInt8(0x9E), 83),
+    (false, UInt8(0xA0), 47),   // FM channel
+    (false, UInt8(0xB6), 47),
+    (true, UInt8(0x00), 0),     // ADPCM
+    (true, UInt8(0x08), 0),
+    (true, UInt8(0x10), 0),
+    (true, UInt8(0x30), 83),    // FM ch4-6 operator
+    (true, UInt8(0xA4), 47),    // FM ch4-6 channel
+  ])
+  func busyAfterDataWrite(secondary: Bool, register: UInt8, cycles: Int) {
     let ym = YM2608()
     ym.reset()
+    if secondary {
+      ym.writeExtAddr(register)
+      ym.tick(tStates: 100)
+      ym.writeExtData(0x00)
+    } else {
+      ym.writeAddr(register)
+      ym.tick(tStates: 100)
+      ym.writeData(0x00)
+    }
+    #expect(busyCycles(ym) == cycles)
+  }
 
-    ym.writeAddr(0x30)
-    ym.writeData(0x12)
-
-    #expect(ym.readStatus() & 0x80 != 0)
-    #expect(ym.readExtStatus() & 0x80 != 0)
-
-    ym.tick(tStates: 79)
-    #expect(ym.readStatus() & 0x80 != 0)
-
-    ym.tick(tStates: 1)
-    #expect(ym.readStatus() & 0x80 == 0)
+  /// YM2608 application manual §1-5, waiting time after an address write:
+  /// 17 cycles for FM and rhythm, none for SSG and ADPCM.
+  @Test("BUSY after an address write follows the manual's wait table", arguments: [
+    (false, UInt8(0x07), 0),
+    (false, UInt8(0x10), 17),
+    (false, UInt8(0x28), 17),
+    (false, UInt8(0xB4), 17),
+    (true, UInt8(0x08), 0),
+    (true, UInt8(0xB4), 17),
+  ])
+  func busyAfterAddressWrite(secondary: Bool, register: UInt8, cycles: Int) {
+    let ym = YM2608()
+    ym.reset()
+    if secondary { ym.writeExtAddr(register) } else { ym.writeAddr(register) }
+    #expect(busyCycles(ym) == cycles)
     #expect(ym.readExtStatus() & 0x80 == 0)
+  }
+
+  @Test("BUSY counts φM cycles, so it halves in T-states at 4 MHz")
+  func busyAt4MHz() {
+    let ym = YM2608()
+    ym.reset()
+    ym.clock8MHz = false
+    ym.writeAddr(0x30)
+    ym.tick(tStates: 100)
+    ym.writeData(0x00)
+    #expect(busyCycles(ym) == 42)  // ⌈83 / 2⌉
+  }
+
+  @Test("A shorter wait does not cut a longer one short")
+  func busyKeepsLongerWait() {
+    let ym = YM2608()
+    ym.reset()
+    ym.writeAddr(0x10)
+    ym.tick(tStates: 100)
+    ym.writeData(0x01)  // 576
+    ym.writeAddr(0x07)  // SSG: no wait of its own
+    ym.writeData(0x3F)
+    #expect(busyCycles(ym) == 576)
   }
 
   @Test func timerASetup() {
@@ -99,7 +165,7 @@ struct YM2608Tests {
     ym.writeExtData(0xFF)
 
     ym.writeExtAddr(0x00)  // control1: start playback
-    ym.writeExtData(0x80)
+    ym.writeExtData(0xA0)
 
     let startMemAddr = ym.adpcmMemAddr
 
@@ -807,6 +873,34 @@ struct YM2608Tests {
     #expect(aml == amWaveformTable[0x20])
   }
 
+  /// YM2608 application manual §2-6: LFO FREQ.CONT 0-7 at φM = 8 MHz.
+  @Test("FM LFO frequencies follow the YM2608 manual table", arguments: [
+    (0, 3.98), (1, 5.56), (2, 6.02), (3, 6.37), (4, 6.88), (5, 9.63), (6, 48.1), (7, 72.2),
+  ])
+  func fmLfoFrequencyMatchesManual(freqControl: Int, manualHz: Double) {
+    let synth = FMSynthesizer()
+    synth.setLFOFreq(0x08 | UInt8(freqControl))
+    // One LFO cycle is 256 phase steps of 1 << (lfoCounterBits + 1).
+    let countsPerCycle = Double(1 << (FM.lfoCounterBits + 1 + 8))
+    let hz = Double(synth.outputRate) * Double(synth.lfoDCount) / countsPerCycle
+    #expect(abs(hz - manualHz) / manualHz < 0.003, "LFO \(freqControl): \(hz) Hz")
+  }
+
+  @Test("FM LFO rate is rebuilt from register 0x22 on state load")
+  func fmLfoRateRebuiltOnLoad() throws {
+    let ym = YM2608()
+    ym.reset()
+    ym.writeAddr(0x22)
+    ym.writeData(0x0F)
+    let expected = ym.fmSynth.lfoDCount
+    // A state saved before the divisor fix carries a stale rate.
+    ym.fmSynth.lfoDCount = expected + 1234
+    let state = ym.serializeState()
+    let restored = YM2608()
+    try restored.deserializeState(state)
+    #expect(restored.fmSynth.lfoDCount == expected)
+  }
+
   @Test("Final mix uses fmgen-style 16-bit saturating accumulation")
   func finalMixUsesSaturatingStoreSample() {
     #expect(YM2608.storeSample16(32000, 10000) == 32767)
@@ -896,13 +990,129 @@ struct YM2608Tests {
 
     // Start playback
     ym.writeExtAddr(0x00)
-    ym.writeExtData(0x80)
+    ym.writeExtData(0xA0)
     #expect(ym.adpcmPlaying == true)
 
     // Stop playback
     ym.writeExtAddr(0x00)
     ym.writeExtData(0x01)
     #expect(ym.adpcmPlaying == false)
+  }
+
+  // MARK: ADPCM synthesis fed by the CPU (control 1 MEM = 0)
+
+  /// Set up synthesis from CPU-supplied data as the manual's "voice synthesis
+  /// (CPU→OPNA)" sequence does: flags reset, $00=$80, L+R, DELTA-N, level.
+  private func startCPUFedADPCM(_ ym: YM2608, flagControl: UInt8 = 0x17) {
+    ym.writeExtAddr(0x10); ym.writeExtData(flagControl)
+    ym.writeExtAddr(0x10); ym.writeExtData(0x80)
+    ym.writeExtAddr(0x00); ym.writeExtData(0x80)
+    ym.writeExtAddr(0x01); ym.writeExtData(0xC0)
+    ym.writeExtAddr(0x09); ym.writeExtData(0xDE)
+    ym.writeExtAddr(0x0A); ym.writeExtData(0x24)  // 8 kHz
+    ym.writeExtAddr(0x0B); ym.writeExtData(0xFF)
+  }
+
+  /// Run until `nibbles` more ADPCM nibbles have been decoded. In CPU-fed
+  /// synthesis bit 0 of `adpcmMemAddr` flips with every nibble.
+  private func tickNibbles(_ ym: YM2608, _ nibbles: Int) {
+    for _ in 0..<nibbles {
+      let start = ym.adpcmMemAddr
+      var budget = 4000  // > one 8 kHz nibble period in 8 MHz T-states
+      while ym.adpcmMemAddr == start && budget > 0 {
+        ym.tick(tStates: 20)
+        budget -= 20
+      }
+    }
+  }
+
+  @Test("CPU-fed ADPCM: START with MEM = 0 does not play the external RAM")
+  func cpuFedADPCMDoesNotPlayRAM() {
+    let ym = YM2608()
+    ym.reset()
+    for i in 0..<64 { ym.adpcmRAM[i] = 0x77 }
+    startCPUFedADPCM(ym)
+    #expect(!ym.adpcmPlaying)
+    #expect(ym.readExtStatus() & 0x20 == 0)  // PCM BUSY
+    tickNibbles(ym, 4)
+    #expect(ym.adpcmAccum == 0)
+  }
+
+  @Test("CPU-fed ADPCM: a $08 write starts synthesis of its two nibbles, high first")
+  func cpuFedADPCMDecodesWrittenByte() {
+    let ym = YM2608()
+    ym.reset()
+    startCPUFedADPCM(ym)
+    ym.writeExtAddr(0x08)
+    ym.writeExtData(0x70)
+    #expect(ym.adpcmPlaying)
+    #expect(ym.readExtStatus() & 0x20 != 0)
+
+    tickNibbles(ym, 1)
+    // Nibble 7: x += 15 × 127 / 8, Δ = 127 × 153 / 64.
+    #expect(ym.adpcmAccum == 238)
+    #expect(ym.adpcmStepSize == 303)
+    tickNibbles(ym, 1)
+    // Nibble 0: x += 1 × 303 / 8, Δ = max(127, 303 × 57 / 64).
+    #expect(ym.adpcmAccum == 275)
+    #expect(ym.adpcmStepSize == 269)
+  }
+
+  @Test("CPU-fed ADPCM: BRDY rises once both nibbles are synthesized and $10=$80 clears it")
+  func cpuFedADPCMBRDY() {
+    let ym = YM2608()
+    ym.reset()
+    startCPUFedADPCM(ym)
+    ym.writeExtAddr(0x08)
+    ym.writeExtData(0x11)
+    #expect(ym.readExtStatus() & 0x08 == 0)
+    tickNibbles(ym, 1)
+    #expect(ym.readExtStatus() & 0x08 == 0)
+    tickNibbles(ym, 1)
+    #expect(ym.readExtStatus() & 0x08 != 0)
+    #expect(ym.irqAsserted)  // flag control 0x17 leaves BRDY unmasked
+
+    ym.writeExtAddr(0x10)
+    ym.writeExtData(0x80)
+    #expect(ym.readExtStatus() & 0x08 == 0)
+    #expect(!ym.irqAsserted)
+  }
+
+  @Test("CPU-fed ADPCM: BRDY stays masked by the reset flag control")
+  func cpuFedADPCMBRDYMasked() {
+    let ym = YM2608()
+    ym.reset()
+    startCPUFedADPCM(ym, flagControl: 0x1C)
+    ym.writeExtAddr(0x08)
+    ym.writeExtData(0x11)
+    tickNibbles(ym, 2)
+    #expect(ym.readExtStatus() & 0x08 == 0)
+    #expect(!ym.irqAsserted)
+  }
+
+  @Test("CPU-fed ADPCM: clearing START ends synthesis")
+  func cpuFedADPCMStopsOnStartClear() {
+    let ym = YM2608()
+    ym.reset()
+    startCPUFedADPCM(ym)
+    ym.writeExtAddr(0x08)
+    ym.writeExtData(0x11)
+    #expect(ym.adpcmPlaying)
+    ym.writeExtAddr(0x00)
+    ym.writeExtData(0x00)
+    #expect(!ym.adpcmPlaying)
+    // Outside CPU-fed synthesis BRDY reads as always ready again.
+    ym.writeExtAddr(0x10); ym.writeExtData(0x17)
+    #expect(ym.readExtStatus() & 0x08 != 0)
+  }
+
+  @Test("RAM playback still needs MEM = 1 and starts at once")
+  func ramPlaybackNeedsMem() {
+    let ym = YM2608()
+    ym.reset()
+    ym.writeExtAddr(0x00)
+    ym.writeExtData(0xA0)
+    #expect(ym.adpcmPlaying)
   }
 
   @Test("ADPCM total level")
@@ -1001,7 +1211,7 @@ struct YM2608Tests {
     ym.writeExtData(0xFF)
 
     ym.writeExtAddr(0x00)
-    ym.writeExtData(0x80)
+    ym.writeExtData(0xA0)
 
     // Drive a handful of audio output samples; ADPCM now decodes at
     // 44100Hz (fmgen ADPCMBMix style), so output stays 0 until the
@@ -1044,7 +1254,7 @@ struct YM2608Tests {
     ym.writeExtData(0xFF)
 
     ym.writeExtAddr(0x00)
-    ym.writeExtData(0x80)
+    ym.writeExtData(0xA0)
 
     var samples: [Float] = []
     for _ in 0..<8 {

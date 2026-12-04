@@ -238,8 +238,14 @@ private let ssgEnvelopeTable: [Int8] = [
 /// DT2 level multiplier
 private let dt2Multiplier: [Float] = [1.0, 1.414, 1.581, 1.732]
 
-/// LFO frequency divisor table
-private let lfoDivisorTable: [UInt8] = [108, 77, 71, 67, 62, 44, 8, 5]
+/// LFO period per FREQ.CONT value, in units of 128 FM samples.
+///
+/// The YM2608 application manual (§2-6) lists 3.98, 5.56, 6.02, 6.37, 6.88,
+/// 9.63, 48.1 and 72.2 Hz at φM = 8 MHz. With an FM sample rate of φM / 144
+/// these are exactly 109, 78, 72, 68, 63, 45, 9 and 6 periods. fmgen's table
+/// is one less in every entry (108, 77, …, 5), which runs settings 6 and 7
+/// 13% and 20% fast (54.2 Hz and 86.7 Hz).
+private let lfoDivisorTable: [UInt8] = [109, 78, 72, 68, 63, 45, 9, 6]
 
 // MARK: - FM Operator (fmgen-accurate)
 
@@ -817,7 +823,7 @@ let pmWaveformTable: [Int] = {
   return table
 }()
 
-/// AM waveform table (sawtooth)
+/// AM waveform table (triangle: falls from 0xFC to 0, then rises back)
 let amWaveformTable: [Int] = {
   var table = [Int](repeating: 0, count: 256)
   for c in 0..<256 {

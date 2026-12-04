@@ -308,6 +308,16 @@ package final class YM2608 {
     (adpcmControl2 & 0x02) != 0
   }
 
+  /// Synthesis from data the CPU writes to reg 0x08: control 1 with START = 1,
+  /// REC = 0 and MEM = 0 (manual §5-2, "voice synthesis (CPU→OPNA)").
+  ///
+  /// The mode is read from `adpcmControl1`, so a save state needs no new
+  /// field. While it runs, bit 0 of `adpcmMemAddr`, which addresses nothing
+  /// here, says which nibble of the reg 0x08 byte comes next (0 = high).
+  private var adpcmCPUFed: Bool {
+    (adpcmControl1 & 0xE0) == 0x80
+  }
+
   /// Yamaha ADPCM-B delta table (fmgen table1)
   private static let adpcmDeltaTable: [Int] = [
     1, 3, 5, 7, 9, 11, 13, 15, -1, -3, -5, -7, -9, -11, -13, -15
@@ -455,8 +465,9 @@ package final class YM2608 {
   package static let baseCpuClockHz8MHz = cpuClockHz8MHz
   package static let baseCpuClockHz4MHz = cpuClockHz4MHz
 
-  /// YM2608 keeps the busy flag high for about 10us after data writes.
-  private static let busyUsec = 10
+  /// OPNA master clock φM (7.987 MHz on the PC-8801), in which the manual
+  /// gives the busy waits.
+  private static let masterClockHz = 3_993_624 * 2
 
   /// Bresenham accumulator for drift-free audio sample generation.
   /// Accumulates tStates × sampleRate; emits sample when >= cpuClockHz.
@@ -1080,7 +1091,23 @@ package final class YM2608 {
     let nibble: Int
     let shouldCheckStop: Bool
 
-    if adpcmUsesEightBitRAMLayout {
+    if adpcmCPUFed {
+      let byte = extRegisters[0x08]
+      let isHighNibble = (adpcmMemAddr & 1) == 0
+      nibble = Int(isHighNibble ? byte >> 4 : byte & 0x0F)
+      adpcmMemAddr ^= 1
+      if !isHighNibble {
+        // Both nibbles synthesized: the chip asks for the next byte. The
+        // decoder reads reg 0x08 again for the next nibble, whether or not
+        // the CPU has written it.
+        // TODO: what the chip does on such an underrun, and whether a reg
+        // 0x08 write clears BRDY, are not in the manual; its sequence clears
+        // the flag with $10=$80 after each write, which works either way.
+        adpcmStatusFlags |= 0x08
+        updateIRQLine()
+      }
+      shouldCheckStop = false
+    } else if adpcmUsesEightBitRAMLayout {
       let base = Int((adpcmMemAddr >> 4) & 0x7FFF)
       let bank = Int((adpcmMemAddr >> 1) & 0x07)
       let mask = UInt8(1 << bank)
@@ -1423,7 +1450,10 @@ package final class YM2608 {
     if timerBOverflow { status |= 0x02 }
     status |= adpcmStatusFlags  // EOS (bit 2), etc.
     if busyStatusCounter > 0 { status |= 0x80 }
-    return ((status | 0x08) & statusMask) | (adpcmPlaying ? 0x20 : 0)
+    // BRDY is always ready (fmgen) except in CPU-fed synthesis, where the
+    // decoder sets it after each byte.
+    let brdy: UInt8 = adpcmCPUFed ? 0 : 0x08
+    return ((status | brdy) & statusMask) | (adpcmPlaying ? 0x20 : 0)
   }
 
   /// Read port 0x47: extended data read
@@ -1503,6 +1533,7 @@ package final class YM2608 {
   /// Write port 0x44: address select (SSG + FM ch1-3)
   package func writeAddr(_ value: UInt8) {
     selectedAddr = value
+    armBusyStatus(cycles: Self.addressWaitCycles(secondary: false, value))
     if let prescale = standaloneOPNPrescale {
       switch value {
       case 0x2D: setStandaloneOPNPrescale(6)
@@ -1516,7 +1547,7 @@ package final class YM2608 {
   /// Write port 0x45: data write (SSG + FM ch1-3)
   package func writeData(_ value: UInt8) {
     registers[Int(selectedAddr)] = value
-    armBusyStatus()
+    armBusyStatus(cycles: Self.dataWaitCycles(secondary: false, selectedAddr))
     if standaloneOPNPrescale != nil {
       switch selectedAddr {
       case 0x00...0x0D, 0x24...0x27, 0x30...0xB2:
@@ -1534,14 +1565,16 @@ package final class YM2608 {
   /// Write port 0x46: address select (ADPCM + FM ch4-6)
   package func writeExtAddr(_ value: UInt8) {
     selectedExtAddr = value
+    armBusyStatus(cycles: Self.addressWaitCycles(secondary: true, value))
   }
 
   /// Write port 0x47: data write (ADPCM + FM ch4-6)
   package func writeExtData(_ value: UInt8) {
     extRegisters[Int(selectedExtAddr)] = value
-    armBusyStatus()
+    armBusyStatus(cycles: Self.dataWaitCycles(secondary: true, selectedExtAddr))
     handleExtRegisterWrite(addr: selectedExtAddr, value: value)
   }
+
 
   // MARK: - Register Handling
 
@@ -1695,8 +1728,18 @@ package final class YM2608 {
     switch addr {
     // ADPCM-B Control Register 1 (ext reg 0x00, fmgen control1)
     case 0x00:
+      let wasCPUFed = adpcmCPUFed
       adpcmControl1 = value
-      if (value & 0x80) != 0, !adpcmPlaying {
+      // BRDY is latched only in CPU-fed synthesis; drop one left from it.
+      adpcmStatusFlags &= ~0x08
+      if wasCPUFed, !adpcmCPUFed {
+        // The manual ends CPU-fed synthesis by clearing START.
+        adpcmPlaying = false
+      }
+      if (value & 0xE0) == 0xA0, !adpcmPlaying {
+        // Playback from the external memory (START, MEM; not REC). With
+        // MEM = 0 the data comes through reg 0x08 instead (`adpcmCPUFed`).
+        // fmgen started RAM playback on START alone.
         // Playback start (fmgen: memaddr=startaddr, adpcmx=0, adpcmd=127)
         adpcmPlaying = true
         adpcmMemAddr = adpcmStartAddr << 6
@@ -1722,6 +1765,7 @@ package final class YM2608 {
       if value & 0x01 != 0 {
         adpcmPlaying = false
       }
+      updateIRQLine()
 
     // ADPCM-B Control Register 2 (ext reg 0x01, fmgen control2)
     case 0x01:
@@ -1737,7 +1781,17 @@ package final class YM2608 {
 
     // ADPCM-B Data Write (ext reg 0x08)
     case 0x08:
-      if (adpcmControl1 & 0x60) == 0x60 {
+      if adpcmCPUFed {
+        // The first byte starts synthesis (manual §5-2, control 1 D7).
+        if !adpcmPlaying {
+          adpcmPlaying = true
+          adpcmMemAddr = 0
+          adpcmAccum = 0
+          adpcmStepSize = 127
+          resetADPCMOutputPipeline()
+          updateADPCMPlaybackDelta()
+        }
+      } else if (adpcmControl1 & 0x60) == 0x60 {
         // Write data to ADPCM RAM (fmgen WriteRAM, 1-bit/8-bit layouts)
         writeADPCMRAMByte(value)
 
@@ -1782,7 +1836,12 @@ package final class YM2608 {
     // ADPCM-B Flag Control (register 0x10 in bank 1, fmgen SetADPCMBReg)
     case 0x10:
       if value & 0x80 != 0 {
-        // Reset ADPCM status flags (fmgen: status &= 0x03)
+        // IRQ RESET clears the ADPCM flags only (fmgen: status &= 0x03).
+        // TODO: the manual (§5-2, $10 D7) says every status flag, the timer
+        // flags included. Doing that changes what 45 of 1,103 titles see:
+        // their drivers write 0x80 here while a timer flag is set, and
+        // 怨霊戦記 takes a different path after its ADPCM RAM transfer.
+        // Which one the chip does is unmeasured, so keep fmgen.
         adpcmStatusFlags = 0
       } else {
         // Set status mask: bits set in value are masked out
@@ -1916,6 +1975,12 @@ package final class YM2608 {
 
   /// Mode bits 7-6 = 10 only. 11 is channel 3 special mode without CSM
   /// (fmgen `(regtc & 0xc0) == 0x80`).
+  ///
+  /// The YM2608 application manual (table 2-10) prints 01 as CSM and 10 as
+  /// the effect sound mode; that table is wrong. Silpheed's opening speech
+  /// writes 0x94/0x95 (bits 7-6 = 10, Timer A loaded) to reg 0x27, rewrites
+  /// Timer A for every pitch period and never keys channel 3 on through reg
+  /// 0x28, so it is heard only if 10 makes Timer A key the channel on.
   private var csmModeEnabled: Bool {
     (registers[0x27] & 0xC0) == 0x80
   }
@@ -1945,13 +2010,34 @@ package final class YM2608 {
     }
   }
 
-  private var busyDurationTStates: Int {
-    let hardwareCpuClock = clock8MHz ? Self.cpuClockHz8MHz : Self.cpuClockHz4MHz
-    return (hardwareCpuClock * Self.busyUsec + 999_999) / 1_000_000
+  // BUSY (status bit 7) after a write, from the YM2608 application manual
+  // §1-5. The waits are in φM cycles. The flag only covers the FM and rhythm
+  // parts: SSG and ADPCM writes need no wait and do not raise it.
+
+  /// Wait after selecting `register`: 17 cycles for FM and rhythm.
+  static func addressWaitCycles(secondary: Bool, _ register: UInt8) -> Int {
+    switch (secondary, register) {
+    case (false, 0x10...0x1D), (false, 0x21...0xB6), (true, 0x30...0xB6): 17
+    default: 0
+    }
   }
 
-  private func armBusyStatus() {
-    busyStatusCounter = busyDurationTStates
+  /// Wait after writing data to `register`.
+  static func dataWaitCycles(secondary: Bool, _ register: UInt8) -> Int {
+    switch (secondary, register) {
+    case (false, 0x10): 576
+    case (false, 0x11...0x1D), (false, 0x21...0x9E), (true, 0x30...0x9E): 83
+    case (false, 0xA0...0xB6), (true, 0xA0...0xB6): 47
+    default: 0
+    }
+  }
+
+  /// Raise BUSY for `cycles` φM cycles, keeping a longer wait already running.
+  private func armBusyStatus(cycles: Int) {
+    guard cycles > 0 else { return }
+    let cpuClock = clock8MHz ? Self.cpuClockHz8MHz : Self.cpuClockHz4MHz
+    let tStates = (cycles * cpuClock + Self.masterClockHz - 1) / Self.masterClockHz
+    busyStatusCounter = max(busyStatusCounter, tStates)
   }
 
   private func applyMainChannelFrequency(_ chIdx: Int) {
