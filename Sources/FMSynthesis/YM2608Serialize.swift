@@ -230,6 +230,11 @@ extension YM2608 {
     guard pos + fmDataLen <= data.count else { return false }
     let fmData = Array(data[pos..<(pos + fmDataLen)]); pos += fmDataLen
     fmSynth.deserializeState(fmData)
+    // The LFO step is stored, not derived. Rebuild it from reg 0x22 so a state
+    // saved before the divisor table was corrected runs at the manual's rate.
+    if fmSynth.lfoEnabled {
+      fmSynth.setLFOFreq(registers[0x22])
+    }
 
     // Appended fields. Saves from before the two-stage read pipeline lack the
     // prefetch byte; a load taken mid RAM read then returns one zero byte.
