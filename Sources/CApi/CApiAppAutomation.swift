@@ -138,7 +138,7 @@ private final class CAppAutomationHost: CAppSessionHost {
   }
   func mountDisk(drive: Int, url: URL, imageIndex: Int, writeProtected: Bool) throws -> String {
     let result = try invoke(7, ["drive": .number(Double(drive)), "path": .string(url.path),
-                               "imageIndex": .number(Double(imageIndex)), "writeProtected": .bool(writeProtected)])
+                                "imageIndex": .number(Double(imageIndex)), "writeProtected": .bool(writeProtected)])
     guard let name = result.stringValue else { throw AutomationError("App host did not return the disk image name.") }
     return name
   }
@@ -172,7 +172,7 @@ final class CAppMCPSession {
 /// callbacks until destruction. The session retains the native machine context.
 @_cdecl("b88_mcp_session_create")
 public func b88_mcp_session_create(_ machine: UnsafeMutableRawPointer?, _ userData: UnsafeMutableRawPointer?,
-                                    _ callback: B88MCPHostCallback?, _ version: UnsafePointer<CChar>?) -> UnsafeMutableRawPointer? {
+                                   _ callback: B88MCPHostCallback?, _ version: UnsafePointer<CChar>?) -> UnsafeMutableRawPointer? {
   guard let context = context(machine), let callback else { return nil }
   let host = CAppAutomationHost(context: context, userData: userData, callback: callback)
   return Unmanaged.passRetained(CAppMCPSession(host: host, version: string(version) ?? "1.0.0")).toOpaque()

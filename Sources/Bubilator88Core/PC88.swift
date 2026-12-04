@@ -10,7 +10,7 @@
 // by `tick()`. `PC88` wraps it so the shape of the public API does not follow
 // every reorganisation of those components. The debugger and development
 // tools reach inside through `machine` (SPI); tests and BootTester keep using
-// `Machine` directly. See docs/develop/EMULATOR_CORE_SPLIT.md §7.
+// `Machine` directly. See docs/develop/ARCHITECTURE.md §7.1.
 
 import Foundation
 @_exported import PC88Types

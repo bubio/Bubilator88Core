@@ -7,7 +7,7 @@ import Bubilator88Core
 /// Additive counterpart of b88_mount_disk; that function's behavior is unchanged.
 @_cdecl("b88_mount_disk_protected")
 public func b88_mount_disk_protected(_ handle: UnsafeMutableRawPointer?, _ drive: Int32,
-  _ input: UnsafePointer<UInt8>?, _ len: Int32, _ imageIndex: Int32, _ writeProtected: Int32) -> Int32 {
+                                     _ input: UnsafePointer<UInt8>?, _ len: Int32, _ imageIndex: Int32, _ writeProtected: Int32) -> Int32 {
   guard let c = context(handle), (0...1).contains(drive) else { return 0 }
   var disks = D88Disk.parseAll(data: bytes(input, len))
   let image = Int(imageIndex)
