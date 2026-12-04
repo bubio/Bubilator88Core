@@ -7,7 +7,7 @@
 // touching the debugger as long as these values can still be produced.
 //
 // Same threading contract as the rest of `PC88`: call from the queue that
-// owns the instance. See docs/develop/EMULATOR_CORE_SPLIT.md §7.
+// owns the instance. See docs/develop/ARCHITECTURE.md §7.1.
 
 import FMSynthesis
 import Foundation
