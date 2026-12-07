@@ -141,6 +141,37 @@ struct ScreenRendererTests {
     #expect((0..<8).allSatisfy { y in (16..<24).allSatisfy { !lit($0, y) } })
   }
 
+  @Test(
+    "Lines are one CRTC raster thick: 2 lines on 15kHz, 1 on 24kHz",
+    arguments: [1, 2]
+  )
+  func lineThicknessFollowsRaster(linesPerRaster: Int) {
+    let renderer = ScreenRenderer()
+    var buffer = Array(repeating: UInt8(0x00), count: ScreenRenderer.bufferSize400)
+
+    let textData = Array(repeating: UInt8(0x20), count: 2000)
+    var attrData = Array(repeating: UInt8(0xE0), count: 2000)
+    attrData[0] = 0xE0 | 0x08 | 0x04  // underline + upperline on a blank glyph
+
+    renderer.renderTextOverlay(
+      textData: textData,
+      attrData: attrData,
+      fontROM: FontROM(),
+      palette: ScreenRenderer.defaultPalette,
+      displayEnabled: true,
+      is400Line: true,
+      rowHeight400: 16,
+      linesPerRaster: linesPerRaster,
+      into: &buffer
+    )
+
+    func lit(_ y: Int) -> Bool {
+      buffer[y * ScreenRenderer.width * ScreenRenderer.bytesPerPixel] == 0xFF
+    }
+    let litRows = (0..<16).filter(lit)
+    #expect(litRows == Array(0..<linesPerRaster) + Array((16 - linesPerRaster)..<16))
+  }
+
   @Test func cyanPixel() {
     let renderer = ScreenRenderer()
     var blue = Array(repeating: UInt8(0x00), count: 0x4000)

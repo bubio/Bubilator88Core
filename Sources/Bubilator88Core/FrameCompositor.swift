@@ -182,6 +182,7 @@ package final class FrameCompositor {
       is400Line: true,
       skipLine: crtc.skipLine,
       rowHeight400: frame.rowHeight400,
+      linesPerRaster: crtc.textLinesPerRaster400,
       rows: rows,
       markTextPixels: markTextPixels,
       into: &pixelBuffer

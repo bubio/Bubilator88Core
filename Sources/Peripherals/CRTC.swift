@@ -148,7 +148,13 @@ package final class CRTC {
   /// vraminfo: 「25 行の時に 1 文字は 400/25=16 ドットだったのが倍の 50 行のときは
   /// 400/50=8 ドット」.
   package var textRowHeight400: Int {
-    Int(charLinesPerRow) * (monitorType == .khz24 ? 1 : 2)
+    Int(charLinesPerRow) * textLinesPerRaster400
+  }
+
+  /// Lines of a 400-line screen one CRTC raster covers: 1 on a 24kHz
+  /// monitor, 2 on a 15kHz one (200 lines shown twice).
+  package var textLinesPerRaster400: Int {
+    monitorType == .khz24 ? 1 : 2
   }
 
   /// Attribute bytes per line (from Reset param 4, bits 4-0 + 1)

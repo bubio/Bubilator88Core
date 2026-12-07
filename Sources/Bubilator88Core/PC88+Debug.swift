@@ -279,6 +279,7 @@ extension PC88 {
       is400Line: is400Line,
       skipLine: crtc.skipLine,
       rowHeight400: crtc.skipLine ? nil : crtc.textRowHeight400,
+      linesPerRaster: is400Line ? crtc.textLinesPerRaster400 : 1,
       into: &buffer
     )
     return TextVRAMCapture(
