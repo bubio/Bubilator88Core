@@ -41,9 +41,7 @@ package final class FrameCompositor {
       // BubiC pc88.cpp:4179-4181 — cursor toggles twice per blinkRate
       // window (≈ rate/2 cadence), so the visible cursor blinks roughly
       // 2× faster than the attribute BLINK rate.
-      cursorVisible: blinkCursor
-        ? crtc.cursorEnabled && !crtc.blinkCursorOff
-        : crtc.cursorEnabled
+      cursorVisible: crtc.cursorLit(honouringBlink: blinkCursor)
     )
 
     // Registers changed during the display draw the frame in bands, each with
@@ -182,6 +180,7 @@ package final class FrameCompositor {
       is400Line: true,
       skipLine: crtc.skipLine,
       rowHeight400: frame.rowHeight400,
+      linesPerRaster: crtc.textLinesPerRaster400,
       rows: rows,
       markTextPixels: markTextPixels,
       into: &pixelBuffer

@@ -394,4 +394,16 @@ struct CRTCTests {
     #expect(crtc.reverseDisplay == false)
     #expect(crtc.displayEnabled == true)
   }
+
+  @Test("Only cursor modes with C0 set blink", arguments: [UInt8(0), 1, 2, 3])
+  func cursorBlinksOnlyWithC0(mode: UInt8) {
+    let crtc = CRTC()
+    crtc.cursorEnabled = true
+    crtc.cursorMode = mode
+    crtc.blinkCursorOff = true
+    #expect(crtc.cursorLit(honouringBlink: true) == (mode & 0x01 == 0))
+    #expect(crtc.cursorLit(honouringBlink: false))
+    crtc.cursorEnabled = false
+    #expect(!crtc.cursorLit(honouringBlink: false))
+  }
 }

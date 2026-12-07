@@ -148,7 +148,13 @@ package final class CRTC {
   /// vraminfo: 「25 行の時に 1 文字は 400/25=16 ドットだったのが倍の 50 行のときは
   /// 400/50=8 ドット」.
   package var textRowHeight400: Int {
-    Int(charLinesPerRow) * (monitorType == .khz24 ? 1 : 2)
+    Int(charLinesPerRow) * textLinesPerRaster400
+  }
+
+  /// Lines of a 400-line screen one CRTC raster covers: 1 on a 24kHz
+  /// monitor, 2 on a 15kHz one (200 lines shown twice).
+  package var textLinesPerRaster400: Int {
+    monitorType == .khz24 ? 1 : 2
   }
 
   /// Attribute bytes per line (from Reset param 4, bits 4-0 + 1)
@@ -179,8 +185,17 @@ package final class CRTC {
   package var cursorX: Int = -1
   package var cursorY: Int = -1
   package var cursorEnabled: Bool = false
-  /// Cursor display mode (from Reset param 2: 0=underline, 1=block)
+  /// Cursor shape and blink, C1-C0 of reset parameter 3: bit 1 picks a
+  /// block over an underline, bit 0 makes it blink.
   package var cursorMode: UInt8 = 0
+
+  /// Whether the cursor is lit this frame. With `honouringBlink` false (a
+  /// paused or still picture) a shown cursor is always lit; otherwise a
+  /// blinking one (C0 = 1) follows the blink phase and a steady one stays
+  /// lit.
+  package func cursorLit(honouringBlink: Bool) -> Bool {
+    cursorEnabled && !(honouringBlink && cursorMode & 0x01 != 0 && blinkCursorOff)
+  }
 
   /// Blink rate in frames (BubiC pc88.cpp:4012,4076 — default 24,
   /// reset param 1 bits 7-6 give 32/64/96/128).

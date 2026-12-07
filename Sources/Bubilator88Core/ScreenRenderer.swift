@@ -518,6 +518,13 @@ package struct ScreenRenderer {
   /// rows. Glyph rows past the eighth stay blank, and a row shorter than the
   /// glyph cuts it: vraminfo's 50-row screen shows only half of each glyph.
   ///
+  /// `linesPerRaster` is how many buffer lines one CRTC raster covers. The
+  /// under/upper lines and the underline cursor are one raster thick, so on a
+  /// 15kHz monitor, where the 200-line output is doubled into the 400-line
+  /// buffer, they take 2 lines — as thick as a glyph row. On a 24kHz monitor
+  /// the CRTC counts 400-line rasters and they take 1 line while each glyph
+  /// row is drawn twice.
+  ///
   /// `markTextPixels` tags every pixel this pass paints with alpha 0xFE so the
   /// display shader can tell text apart from graphics (XM8's SDL port exempts
   /// text from its scanline dimming this way). Alpha is opaque either way — the
@@ -541,6 +548,7 @@ package struct ScreenRenderer {
     is400Line: Bool = false,
     skipLine: Bool = false,
     rowHeight400: Int? = nil,
+    linesPerRaster: Int = 1,
     rows: Range<Int> = 0..<400,
     markTextPixels: Bool = false,
     into buffer: inout [UInt8]
@@ -655,13 +663,14 @@ package struct ScreenRenderer {
             // flips foreground to `bit == 0`) draws no pixels on the line
             // row, leaving a gap in the reverse-filled cell. That gap is
             // the "color-inverted (black) line" the spec describes.
-            if underline && cellRow == cellHeight - 1 {
+            let isLastRaster = cellRow >= cellHeight - linesPerRaster
+            if underline && isLastRaster {
               rowBits = 0xFF
             }
-            if upperline && cellRow == 0 {
+            if upperline && cellRow < linesPerRaster {
               rowBits = 0xFF
             }
-            if isCursorPos && !cursorBlock && cellRow == cellHeight - 1 {
+            if isCursorPos && !cursorBlock && isLastRaster {
               rowBits = 0xFF
             }
 
