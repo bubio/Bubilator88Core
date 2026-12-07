@@ -185,8 +185,17 @@ package final class CRTC {
   package var cursorX: Int = -1
   package var cursorY: Int = -1
   package var cursorEnabled: Bool = false
-  /// Cursor display mode (from Reset param 2: 0=underline, 1=block)
+  /// Cursor shape and blink, C1-C0 of reset parameter 3: bit 1 picks a
+  /// block over an underline, bit 0 makes it blink.
   package var cursorMode: UInt8 = 0
+
+  /// Whether the cursor is lit this frame. With `honouringBlink` false (a
+  /// paused or still picture) a shown cursor is always lit; otherwise a
+  /// blinking one (C0 = 1) follows the blink phase and a steady one stays
+  /// lit.
+  package func cursorLit(honouringBlink: Bool) -> Bool {
+    cursorEnabled && !(honouringBlink && cursorMode & 0x01 != 0 && blinkCursorOff)
+  }
 
   /// Blink rate in frames (BubiC pc88.cpp:4012,4076 — default 24,
   /// reset param 1 bits 7-6 give 32/64/96/128).
