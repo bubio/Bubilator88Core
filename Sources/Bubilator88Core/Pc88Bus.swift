@@ -536,7 +536,7 @@ package final class Pc88Bus: Bus {
     resetRasterLog()
     pendingWaitStates = 0
     if !preserveRAM {
-      tvram = Array(repeating: 0x00, count: 4096)
+      powerOnTVRAMInit()
     }
     tvramEnabled = true  // Port 0x32 initial=0x00 → TMODE=0 → tvram enabled
     nBasicROMWarned = false
@@ -608,6 +608,18 @@ package final class Pc88Bus: Bus {
     mainRAM[0xE6C0] = 0x01  // port 0x30: 80-column, color mode
     mainRAM[0xE6C1] = 0x00  // port 0x40: all controls off
     mainRAM[0xE6C2] = 0x01  // port 0x31: 200LINE=1, MMODE=0, RMODE=0
+  }
+
+  /// Power-on pattern of the text RAM tail.
+  ///
+  /// F000-FFFF reads text RAM from the first instruction on (port 0x32 TMODE=0),
+  /// so the tail pattern set in main RAM by `powerOnRAMInit` is hidden behind
+  /// it. FF00-FFFE are 0xFF and FFFF is 0x00 here too. The IPL of
+  /// 天使たちの午後2 clears RAM and restarts when FFF8-FFFF are not all zero, so
+  /// with all zeros it skipped that and stalled on a cold boot.
+  private func powerOnTVRAMInit() {
+    tvram = Array(repeating: 0x00, count: 4096)
+    for i in 0xF00..<0xFFF { tvram[i] = 0xFF }
   }
 
   // MARK: - Bus Protocol
@@ -1566,8 +1578,16 @@ package final class Pc88Bus: Bus {
         let b = Int(value & 0x0F)
         if b < cards * 4 { flatBank = b }
       } else if cards == 8 {
-        // Bit 3 must be 0 (QUASI88: valid patterns 00-07,10-17,20-27,30-37)
-        if (value & 0x08) == 0 {
+        // The readback of banks 0-7 is F0-F7 (see the 0xE3 read), and software
+        // that saves port 0xE3 with IN and restores it with OUT writes exactly
+        // that back (N88-日本語BASIC FR does, around its bank-switch
+        // trampoline, and then runs from the bank it saved). Taking F0-F7 as
+        // bank 24-31 mapped empty RAM over the BASIC ROM, so they select banks
+        // 0-7 again.
+        if (value & 0xF8) == 0xF0 {
+          flatBank = Int(value & 0x07)
+        } else if (value & 0x08) == 0 {
+          // Bit 3 must be 0 (QUASI88: valid patterns 00-07,10-17,20-27,30-37).
           let b = Int(((value & 0x30) >> 1) | (value & 0x07))
           if b < 32 { flatBank = b }
         }
