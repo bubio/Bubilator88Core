@@ -536,7 +536,7 @@ package final class Pc88Bus: Bus {
     resetRasterLog()
     pendingWaitStates = 0
     if !preserveRAM {
-      tvram = Array(repeating: 0x00, count: 4096)
+      powerOnTVRAMInit()
     }
     tvramEnabled = true  // Port 0x32 initial=0x00 → TMODE=0 → tvram enabled
     nBasicROMWarned = false
@@ -608,6 +608,18 @@ package final class Pc88Bus: Bus {
     mainRAM[0xE6C0] = 0x01  // port 0x30: 80-column, color mode
     mainRAM[0xE6C1] = 0x00  // port 0x40: all controls off
     mainRAM[0xE6C2] = 0x01  // port 0x31: 200LINE=1, MMODE=0, RMODE=0
+  }
+
+  /// Power-on pattern of the text RAM tail.
+  ///
+  /// F000-FFFF reads text RAM from the first instruction on (port 0x32 TMODE=0),
+  /// so the tail pattern set in main RAM by `powerOnRAMInit` is hidden behind
+  /// it. FF00-FFFE are 0xFF and FFFF is 0x00 here too. The IPL of
+  /// 天使たちの午後2 clears RAM and restarts when FFF8-FFFF are not all zero, so
+  /// with all zeros it skipped that and stalled on a cold boot.
+  private func powerOnTVRAMInit() {
+    tvram = Array(repeating: 0x00, count: 4096)
+    for i in 0xF00..<0xFFF { tvram[i] = 0xFF }
   }
 
   // MARK: - Bus Protocol

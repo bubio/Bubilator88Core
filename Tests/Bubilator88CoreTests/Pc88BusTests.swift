@@ -836,6 +836,17 @@ struct Pc88BusTests {
     #expect(bus.kanjiAddr1 == 0)
   }
 
+  @Test func powerOnResetEndsTextRAMWithTheMainRAMTailPattern() {
+    let bus = Pc88Bus()
+    bus.reset()
+    // The IPL of 天使たちの午後2 reads FFF8-FFFF through text RAM.
+    let tail = (0xFFF8...0xFFFF).map { bus.memRead(UInt16($0)) }
+    #expect(tail == [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00])
+
+    bus.reset(preserveRAM: true)
+    #expect(bus.tvram[0xFF8] == 0xFF)
+  }
+
   // MARK: - DIP Switch 2 (Bootstrap)
 
   @Test("DIP switch 2 reports high-speed/V2 bits on port 0x31 by default")
