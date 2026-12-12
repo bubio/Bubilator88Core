@@ -505,6 +505,31 @@ struct Pc88BusTests {
     #expect(bus.ioRead(0xE3) == 0xFF)
   }
 
+  @Test("Extended RAM 1MB port 0xE3 readback of banks 0-7 selects the same bank when written back")
+  func extRAM1MBReadbackValueRestoresBank() {
+    let bus = Pc88Bus()
+    var banks = (0..<32).map { UInt8(0x40 + $0) }.map { Array(repeating: $0, count: 0x8000) }
+    banks[0][0x2000] = 0xB0
+    banks[5][0x2000] = 0xB5
+    bus.extRAM = (0..<8).map { Array(banks[$0 * 4..<$0 * 4 + 4]) }
+    bus.ioWrite(0xE2, value: 0x01)  // RDEN
+
+    // Software saves port 0xE3 with IN, switches banks, then restores it with
+    // OUT (N88-日本語BASIC FR does this around its bank-switch trampoline).
+    for bank in [0, 5, 7] {
+      bus.ioWrite(0xE3, value: UInt8(bank))
+      let saved = bus.ioRead(0xE3)
+      #expect(saved == 0xF0 | UInt8(bank))
+      let before = bus.memRead(0x2000)
+
+      bus.ioWrite(0xE3, value: 0x37)  // bank 31
+      bus.ioWrite(0xE3, value: saved)
+      #expect(bus.ioRead(0xE3) == saved)
+      #expect(bus.memRead(0x2000) == before)
+    }
+    #expect(banks[0][0x2000] == 0xB0)
+  }
+
   @Test("Extended RAM disabled (0 cards) returns ROM/RAM, not ext RAM")
   func extRAMZeroCards() {
     let bus = Pc88Bus()

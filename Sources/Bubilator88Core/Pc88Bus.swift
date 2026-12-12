@@ -1578,8 +1578,16 @@ package final class Pc88Bus: Bus {
         let b = Int(value & 0x0F)
         if b < cards * 4 { flatBank = b }
       } else if cards == 8 {
-        // Bit 3 must be 0 (QUASI88: valid patterns 00-07,10-17,20-27,30-37)
-        if (value & 0x08) == 0 {
+        // The readback of banks 0-7 is F0-F7 (see the 0xE3 read), and software
+        // that saves port 0xE3 with IN and restores it with OUT writes exactly
+        // that back (N88-日本語BASIC FR does, around its bank-switch
+        // trampoline, and then runs from the bank it saved). Taking F0-F7 as
+        // bank 24-31 mapped empty RAM over the BASIC ROM, so they select banks
+        // 0-7 again.
+        if (value & 0xF8) == 0xF0 {
+          flatBank = Int(value & 0x07)
+        } else if (value & 0x08) == 0 {
+          // Bit 3 must be 0 (QUASI88: valid patterns 00-07,10-17,20-27,30-37).
           let b = Int(((value & 0x30) >> 1) | (value & 0x07))
           if b < 32 { flatBank = b }
         }
