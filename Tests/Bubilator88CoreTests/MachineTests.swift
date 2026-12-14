@@ -742,6 +742,25 @@ struct MachineTests {
     }
   }
 
+  /// v4 changed no machine state, so a v3 file still loads; v2 does not.
+  @Test func versionThreeStillLoadsAndTwoDoesNot() throws {
+    let src = Machine()
+    src.reset()
+    var blob = src.createSaveState(thumbnail: [])
+    #expect(SaveStateFile.currentVersion == 4)
+
+    blob[4] = 3  // header: magic (4 bytes), then the u16 version
+    blob[5] = 0
+    _ = try SaveStateFile.parseSectionTable(blob)
+    let dst = Machine()
+    try dst.loadSaveState(blob)
+
+    blob[4] = 2
+    #expect(throws: SaveStateError.self) {
+      try SaveStateFile.parseSectionTable(blob)
+    }
+  }
+
   /// The memory-wait DIP is a switch on the case: `Machine.reset()` must
   /// leave it alone, and it must reach the bus through `Machine`.
   @Test func memoryWaitDipReachesTheBusAndSurvivesReset() {

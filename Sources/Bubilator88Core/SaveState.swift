@@ -192,7 +192,11 @@ public struct SaveStateFile: Sendable {
   /// `pendingFreshMainPort*`, `pendingATNIdleLoopObservation`, etc.) as
   /// part of the BubiC event.cpp scheduler migration. v2 files are no
   /// longer loadable — pre-release only.
-  package static let currentVersion: UInt16 = 3
+  /// v4: the host numbers the images of an archive in a new order (root
+  /// entries first, then by path). The machine state is unchanged; the version
+  /// tells the host which order a state's saved image numbers refer to.
+  /// v3 files stay loadable.
+  package static let currentVersion: UInt16 = 4
   /// Bytes in the header. The section table follows it.
   public static let headerSize = 64
   /// Bytes per section table entry.
@@ -352,6 +356,7 @@ public struct SaveStateFile: Sendable {
     let header = try parseHeader(data)
     // v1/v2 files are pre-release (v1 had a different CRTC layout; v2
     // carried chase-heuristic fields that no longer exist) — reject both.
+    // v3 is still read: v4 changed no machine state.
     guard header.version >= 3, header.version <= currentVersion else {
       throw SaveStateError.unsupportedVersion(header.version)
     }
