@@ -565,11 +565,27 @@ public func b88_render_rgba(_ handle: UnsafeMutableRawPointer?,
                             _ outLen: Int32,
                             _ blinkCursor: Int32) -> Int32 {
   guard let c = context(handle), let outPtr else { return 0 }
-  // markTextPixels stays off: it tags text pixels with alpha 0xFE so the macOS
-  // display shader can exempt text from scanline dimming, and the D3D11
-  // shader does not implement that yet — parity gap, tracked in
-  // windows/README.md.
   c.pc88.render(into: &c.pixelBuffer, blinkCursor: blinkCursor != 0)
+  let n = min(Int(outLen), c.pixelBuffer.count)
+  guard n > 0 else { return 0 }
+  c.pixelBuffer.withUnsafeBufferPointer { src in
+    outPtr.update(from: src.baseAddress!, count: n)
+  }
+  return Int32(n)
+}
+
+/// `b88_render_rgba` with `markTextPixels`: a non-zero `markText` tags every
+/// text-layer pixel with alpha `ScreenRenderer.textPixelAlphaTag` (0xFE) so the
+/// display shader can leave text out of the scanline dimming.
+@_cdecl("b88_render_rgba_ex")
+public func b88_render_rgba_ex(_ handle: UnsafeMutableRawPointer?,
+                               _ outPtr: UnsafeMutablePointer<UInt8>?,
+                               _ outLen: Int32,
+                               _ blinkCursor: Int32,
+                               _ markText: Int32) -> Int32 {
+  guard let c = context(handle), let outPtr else { return 0 }
+  c.pc88.render(into: &c.pixelBuffer, blinkCursor: blinkCursor != 0,
+                markTextPixels: markText != 0)
   let n = min(Int(outLen), c.pixelBuffer.count)
   guard n > 0 else { return 0 }
   c.pixelBuffer.withUnsafeBufferPointer { src in
