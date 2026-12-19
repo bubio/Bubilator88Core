@@ -164,6 +164,21 @@ struct D88DiskTests {
     #expect(disks[1].name == "DISK B")
   }
 
+  @Test func parseAllIgnoresTrailingNonD88Data() {
+    var image = Array(repeating: UInt8(0), count: 688)
+    image[0] = 0x41 // A
+    image[0x1C] = 0xB0
+    image[0x1D] = 0x02
+    // Trailing text as found after the last disk of ザナドゥSR: its media
+    // type field holds 0x4B.
+    var trailing = Array(repeating: UInt8(0x20), count: 1024)
+    trailing[0x1B] = 0x4B
+
+    let disks = D88Disk.parseAll(data: image + trailing)
+    #expect(disks.count == 1)
+    #expect(disks[0].name == "A")
+  }
+
   @Test func parseAllSingleImage() {
     var data = Array(repeating: UInt8(0), count: 688)
     data[0] = 0x54 // T

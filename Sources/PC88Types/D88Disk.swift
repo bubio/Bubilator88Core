@@ -280,6 +280,10 @@ public struct D88Disk: Sendable {
     var disks: [D88Disk] = []
     var offset = 0
     while offset + 688 <= data.count {
+      // Some files carry non-D88 bytes after the last image (ザナドゥSR has
+      // about 240 KB of item-name text after disk E). Only the first image is
+      // parsed leniently; anything after it must have a well-formed header.
+      if offset > 0 && !hasPlausibleHeader(data, at: offset) { break }
       let slice = Array(data[offset...])
       guard let disk = parse(data: slice) else { break }
       disks.append(disk)
@@ -422,6 +426,18 @@ public struct D88Disk: Sendable {
   }
 
   // MARK: - Helpers
+
+  /// Whether the 688-byte header at `offset` looks like a D88 header: the
+  /// media type is one the format defines (2D, 2DD, 2HD, 1D, 1DD) and the
+  /// declared size covers at least the header. The write-protect byte is not
+  /// checked: real images carry values other than 0x00 and 0x10 there
+  /// (銀河英雄伝説２ has 0x01).
+  private static func hasPlausibleHeader(_ data: [UInt8], at offset: Int) -> Bool {
+    let mediaType = data[offset + 0x1B]
+    let declaredSize = readUInt32LE(data, offset: offset + 0x1C)
+    return [0x00, 0x10, 0x20, 0x30, 0x40].contains(mediaType)
+      && declaredSize >= 688
+  }
 
   private static func readUInt16LE(_ data: [UInt8], offset: Int) -> UInt16 {
     return UInt16(data[offset]) | (UInt16(data[offset + 1]) << 8)
