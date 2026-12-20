@@ -346,6 +346,15 @@ package final class YM2608 {
   /// gives it a buffer of its own, `cdSpatialBuffer`.
   package var externalSampleSource: (() -> (left: Int16, right: Int16))?
 
+  /// A speaker-line source outside the chip, sampled once per output frame:
+  /// the PCG-8800's 8253 voices, as a level from 0 to 1. Mixed like BEEP.
+  package var speakerLevelSource: (() -> Double)?
+
+  /// Full-scale amplitude of `speakerLevelSource`, as a fraction of full
+  /// scale — BEEP's level, so one voice is a third of a BEEP.
+  /// TODO: the PCG-8800's loudness against the YM2608 has not been measured.
+  static let speakerSourceLevel: Float = 0.15
+
   /// How loud the external source is against the chip: CD audio is mastered
   /// near full scale, the chip's output is not.
   /// TODO: the real line-level balance has not been measured.
@@ -843,7 +852,10 @@ package final class YM2608 {
     advanceRhythm()
     let ssg = generateSSGSample()
 
-    let beepSample = takeBeepSample(clockHz: clockHz)
+    var beepSample = takeBeepSample(clockHz: clockHz)
+    if let source = speakerLevelSource {
+      beepSample += Int(Self.speakerSourceLevel * FM.sampleScale * Float(source()))
+    }
 
     var (mixL, mixR) = mixOutputFrame(
       fmLeft: fmOutputL,

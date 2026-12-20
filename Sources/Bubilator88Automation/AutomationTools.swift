@@ -111,7 +111,7 @@ public final class AutomationTools {
     },
     tool("reset", """
     Reset the machine. A cold reset (the default) is a power cycle and may change \
-    the BASIC mode, clock and extended RAM first; a warm reset is the RESET button and keeps memory. \
+    the BASIC mode, clock, extended RAM and PCG-8800 first; a warm reset is the RESET button and keeps memory. \
     With a disk in drive 1 a cold reset boots it. In the app a cold reset is its \
     Power Cycle command and a warm reset its Reset command.
     """, [
@@ -121,6 +121,7 @@ public final class AutomationTools {
       "clock": ["type": "string", "enum": ["4mhz", "8mhz"], "description": "CPU clock for a cold reset."],
       "ext_ram": ["type": "string", "enum": .array(ExtendedRAM.allCases.map { .string($0.rawValue) }),
                   "description": "Extended RAM fitted for a cold reset. A new size starts empty."],
+      "pcg": ["type": "boolean", "description": "Whether a PCG-8800 is fitted, for a cold reset."],
     ]) { tools, args in
       try tools.reset(args)
     },
@@ -409,6 +410,7 @@ public final class AutomationTools {
         "clock": pc88.clock8MHz ? "8mhz" : "4mhz",
         "ext_ram": ExtendedRAM(cards: pc88.extRAMCards).map { .string($0.rawValue) }
           ?? .string("\(pc88.extRAMCards * 128)kb"),
+        "pcg": .bool(pc88.pcgEnabled),
         "frame_rate": .number((pc88.frameRate * 100).rounded() / 100),
         "real_time": .bool(realTime),
         "debugger": .string(runState),
@@ -454,11 +456,12 @@ public final class AutomationTools {
       }
       return size
     }
-    if warm, mode != nil || clock != nil || extRAM != nil {
-      throw AutomationError("mode, clock and ext_ram apply to a cold reset only.")
+    let pcg: Bool? = args.has("pcg") ? try args.bool("pcg", default: false) : nil
+    if warm, mode != nil || clock != nil || extRAM != nil || pcg != nil {
+      throw AutomationError("mode, clock, ext_ram and pcg apply to a cold reset only.")
     }
     pasteQueue.cancel { _ in }
-    try host.reset(cold: !warm, mode: mode, clock8MHz: clock, extRAMCards: extRAM?.cards)
+    try host.reset(cold: !warm, mode: mode, clock8MHz: clock, extRAMCards: extRAM?.cards, pcgEnabled: pcg)
     try withMachine { $0.releaseAllKeys() }
     return ToolResult([.text(warm ? "Warm reset." : "Cold reset.")])
   }

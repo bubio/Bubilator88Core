@@ -51,6 +51,12 @@ public func b88_get_memory_wait_dip(_ handle: UnsafeMutableRawPointer?) -> Int32
   (context(handle)?.pc88.memoryWaitDip ?? false) ? 1 : 0
 }
 
+/// PCG-8800: 1 = fitted, 0 = not. Returns 0 for a bad handle.
+@_cdecl("b88_get_pcg_enabled")
+public func b88_get_pcg_enabled(_ handle: UnsafeMutableRawPointer?) -> Int32 {
+  (context(handle)?.pc88.pcgEnabled ?? false) ? 1 : 0
+}
+
 /// CPU overclock multiplier; 1 = real speed.
 @_cdecl("b88_get_cpu_overclock")
 public func b88_get_cpu_overclock(_ handle: UnsafeMutableRawPointer?) -> Int32 {

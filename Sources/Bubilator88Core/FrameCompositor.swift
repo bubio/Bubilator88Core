@@ -157,6 +157,7 @@ package final class FrameCompositor {
       )
     }
 
+    machine.fontROM.applyPCG(machine.fittedPCG)
     renderer.renderTextOverlay(
       textData: frame.textData,
       attrData: frame.attrData,

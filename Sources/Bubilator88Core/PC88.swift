@@ -230,6 +230,15 @@ public final class PC88: @unchecked Sendable {
     set { machine.memoryWaitDip = newValue }
   }
 
+  /// Whether a PCG-8800 is fitted. On by default. Off, its ports (writes to
+  /// 0x00-0x03 and 0x0C-0x0F) reach nothing, the text display uses the CG
+  /// ROM and the card makes no sound. Takes effect at once, clearing the
+  /// card; save states carry it.
+  public var pcgEnabled: Bool {
+    get { machine.pcgEnabled }
+    set { machine.pcgEnabled = newValue }
+  }
+
   /// Run the CPU 1-8× faster while everything else keeps real time, to win
   /// back slowdown. 1 is real speed.
   public var cpuOverclock: Int {

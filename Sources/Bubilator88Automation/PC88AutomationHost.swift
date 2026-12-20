@@ -69,8 +69,16 @@ public final class PC88AutomationHost: AutomationHost {
   }
 
   public func reset(cold: Bool, mode: BootMode?, clock8MHz: Bool?, extRAMCards: Int?) throws {
+    try reset(cold: cold, mode: mode, clock8MHz: clock8MHz, extRAMCards: extRAMCards, pcgEnabled: nil)
+  }
+
+  public func reset(cold: Bool, mode: BootMode?, clock8MHz: Bool?, extRAMCards: Int?,
+                    pcgEnabled: Bool?) throws {
+    // Check everything before changing anything.
+    if pcgEnabled != nil, !cold { throw AutomationError("The PCG-8800 changes at a cold reset only.") }
+    if extRAMCards != nil, !cold { throw AutomationError("The extended RAM changes at a cold reset only.") }
+    if let pcgEnabled { pc88.pcgEnabled = pcgEnabled }
     if let extRAMCards {
-      guard cold else { throw AutomationError("The extended RAM changes at a cold reset only.") }
       // Fitting replaces the contents, so only when the size changes; the
       // cold reset clears them anyway.
       if pc88.extRAMCards != extRAMCards {

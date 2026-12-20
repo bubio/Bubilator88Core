@@ -79,6 +79,9 @@ package final class Pc88Bus: Bus {
   /// The CD-ROM drive, for ports 0x90-0x9F (bar 0x99).
   package weak var cdrom: CDROMDrive?
 
+  /// PCG-8800 card (ports 0x00-0x03 and 0x0C-0x0F, write-only).
+  package weak var pcg: PCG8800?
+
   // MARK: - Banking State
 
   /// Port 0x31 bit 1 (RMODE): false=N-BASIC, true=N88-BASIC
@@ -1363,16 +1366,29 @@ package final class Pc88Bus: Bus {
     onIOAccess?(UInt16(rawPort), value, true)
 
     switch port8 {
-    // Port 0x00: Hudson PCG-8100 data write, and the QUASI88-compatible
+    // Port 0x00: PCG-8800 pattern data, and the QUASI88-compatible
     // high-speed CMT load trigger. Hudson's boot monitor exits BASIC
     // after CLOAD, drops two `OUT 0,0` (PCG reset), then `G BA00` —
     // the fast-loader runs on the first OUT and copies the machine-code
     // body from the tape into RAM so the G command has somewhere to
-    // jump to. PCG itself is unimplemented; the fast-load path is the
-    // only thing this write does today. See QUASI88 pc88main.c:960-967.
-    // Port 0x00: Hudson PCG-8100 / QUASI88 high-speed CMT load
+    // jump to. See QUASI88 pc88main.c:960-967.
+    //
+    // Like QUASI88, the fast-loader stays off when DIP switch 1 selects
+    // N-BASIC while a PCG is fitted: PCG-8100/8800 software is N-BASIC
+    // software and writes port 0x00 for every pattern byte, which would
+    // otherwise eat a mounted tape. Without a card, N-BASIC keeps the
+    // fast-loader, as before the PCG existed.
     case 0x00:
-      performHighSpeedTapeLoad()
+      if let pcg {
+        pcg.write(port: port8, value: value)
+        if !dipSwitchSelectsNBasic { performHighSpeedTapeLoad() }
+      } else {
+        performHighSpeedTapeLoad()
+      }
+
+    // PCG-8800: address, control and code select; 8253 counters.
+    case 0x01...0x03, 0x0C...0x0F:
+      pcg?.write(port: port8, value: value)
 
     // USART (uPD8251C)
     case 0x20:
@@ -1800,6 +1816,9 @@ package final class Pc88Bus: Bus {
   /// Port 0x31 read forces bit 3 high (BubiC/QUASI88-compatible).
   /// Default base 0x71 = V2 mode, high speed, disk boot selected.
   package var dipSw2: UInt8 = 0x71
+
+  /// DIP switch 1 bit 0 (SW_N88) is clear: the machine boots N-BASIC.
+  package var dipSwitchSelectsNBasic: Bool { (dipSw1 & 0x01) == 0 }
 
   private func dipSwitch1() -> UInt8 {
     return dipSw1 | 0xC0

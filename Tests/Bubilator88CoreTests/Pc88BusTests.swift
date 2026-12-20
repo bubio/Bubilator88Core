@@ -2176,6 +2176,39 @@ struct Pc88BusTests {
     // Reaches here without crashing → pass.
   }
 
+  @Test("Fast-load stays off in N-BASIC mode with a PCG, where port 0x00 is pattern data")
+  func highSpeedLoadOffInNBasicWithPCG() {
+    let bus = Pc88Bus()
+    let usart = I8251()
+    let deck = CassetteDeck(usart: usart)
+    let pcg = PCG8800()
+    bus.usart = usart
+    bus.cassette = deck
+    bus.pcg = pcg
+    bus.dipSw1 = BootMode.nbasic.dipSw1
+    deck.load(data: Data(makeHudsonTape(loadAddr: 0xBA00, blocks: [[0x11]])))
+
+    bus.ioWrite(0x0000, value: 0x00)
+
+    #expect(bus.memRead(0xBA00) == 0x00)  // RAM untouched
+    #expect(deck.bufPtr == 0)  // tape not advanced
+  }
+
+  @Test("Without a PCG, N-BASIC keeps the fast-load")
+  func highSpeedLoadInNBasicWithoutPCG() {
+    let bus = Pc88Bus()
+    let usart = I8251()
+    let deck = CassetteDeck(usart: usart)
+    bus.usart = usart
+    bus.cassette = deck
+    bus.dipSw1 = BootMode.nbasic.dipSw1
+    deck.load(data: Data(makeHudsonTape(loadAddr: 0xBA00, blocks: [[0x11]])))
+
+    bus.ioWrite(0x0000, value: 0x00)
+
+    #expect(bus.memRead(0xBA00) == 0x11)
+  }
+
   // MARK: - Dictionary ROM
 
   /// A 512KB dictionary ROM whose every byte names its bank.

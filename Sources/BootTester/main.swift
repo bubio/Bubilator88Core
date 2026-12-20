@@ -456,6 +456,10 @@ func setupMachine(dipSw1: UInt8 = 0xC3, dipSw2: UInt8 = 0x79) -> Machine {
   if ProcessInfo.processInfo.environment["BOOTTEST_MEMWAIT"] == "1" {
     machine.memoryWaitDip = true
   }
+  // BOOTTEST_PCG=0 removes the PCG-8800, which is fitted by default.
+  if ProcessInfo.processInfo.environment["BOOTTEST_PCG"] == "0" {
+    machine.pcgEnabled = false
+  }
   machine.loadN88BasicROM(Array(romData))
   if let data = try? Data(contentsOf: appSupport.appendingPathComponent("N80.ROM")) {
     machine.loadNBasicROM(Array(data))
@@ -598,6 +602,32 @@ func runScriptMode(scriptPath: String) -> Never {
     print("  CPU trace (\(cpuTraceWhich)) → \(cpuTracePath)")
   }
 
+  // I/O port trace, same env vars as the disk-boot path. Writes only, unless
+  // BOOTTEST_PORT_TRACE_READS=1; frames are not counted here, so lines carry
+  // the machine T-state instead.
+  var scriptPortTraceHandle: FileHandle?
+  if let path = ProcessInfo.processInfo.environment["BOOTTEST_PORT_TRACE_PATH"] {
+    let raw = ProcessInfo.processInfo.environment["BOOTTEST_PORT_TRACE_PORTS"] ?? "40,44,45"
+    let ports = Set(raw.split(separator: ",").compactMap { token -> UInt16? in
+      let s = token.trimmingCharacters(in: .whitespaces)
+      return UInt16(s.hasPrefix("0x") ? String(s.dropFirst(2)) : s, radix: 16)
+    })
+    let withReads = ProcessInfo.processInfo.environment["BOOTTEST_PORT_TRACE_READS"] == "1"
+    FileManager.default.createFile(atPath: path, contents: nil)
+    scriptPortTraceHandle = FileHandle(forWritingAtPath: path)
+    let existing = machine.bus.onIOAccess
+    machine.bus.onIOAccess = { [unowned machine] port, value, isWrite in
+      existing?(port, value, isWrite)
+      guard ports.contains(port), isWrite || withReads,
+            let h = scriptPortTraceHandle else { return }
+      let line = String(format: "T=%llu PC=%04X %@ %02X=%02X\n",
+                        machine.totalTStates, machine.cpu.pc,
+                        isWrite ? "wr" : "rd", port, value)
+      if let d = line.data(using: .utf8) { h.write(d) }
+    }
+    print("  Port trace → \(path)")
+  }
+
   // Relative paths resolve against the script's own directory; absolute paths
   // are used as-is.
   let baseDir = scriptURL.deletingLastPathComponent()
@@ -643,6 +673,21 @@ func runScriptMode(scriptPath: String) -> Never {
     let pixels = renderCurrentFrame(machine: machine)
     try? writePPMScreenshot(path: shot, pixels: pixels)
     print("  Screenshot: \(shot)")
+  }
+
+  // Nothing drains the chip's buffer in script mode, so it holds everything
+  // since the last reset (the script's `boot`). Read the env var here: the
+  // top-level `audioWAVPath` is not initialized yet when script mode runs.
+  if let audioWAVPath = ProcessInfo.processInfo.environment["BOOTTEST_AUDIO_WAV"],
+     !audioWAVPath.isEmpty, !machine.sound.audioBuffer.isEmpty {
+    let samples = machine.sound.audioBuffer
+    do {
+      try writeWAV(path: audioWAVPath, samples: samples, rate: YM2608.sampleRate)
+      print(String(format: "  Audio WAV (%.1fs) written to %@",
+                   Double(samples.count / 2) / Double(YM2608.sampleRate), audioWAVPath))
+    } catch {
+      print("  Failed to write WAV: \(error)")
+    }
   }
 
   if let memoryDumpDirectory {
