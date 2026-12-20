@@ -49,6 +49,11 @@ public protocol AutomationHost: AnyObject {
   /// reset. The default implementation throws when `extRAMCards` is given.
   func reset(cold: Bool, mode: BootMode?, clock8MHz: Bool?, extRAMCards: Int?) throws
 
+  /// `reset(cold:mode:clock8MHz:extRAMCards:)` that may also fit or remove
+  /// the PCG-8800 before a cold reset. The default implementation throws
+  /// when `pcgEnabled` is given.
+  func reset(cold: Bool, mode: BootMode?, clock8MHz: Bool?, extRAMCards: Int?, pcgEnabled: Bool?) throws
+
   /// Mount image `imageIndex` of the disk file at `url` in `drive` (0 or 1).
   /// Returns the image's name.
   func mountDisk(drive: Int, url: URL, imageIndex: Int, writeProtected: Bool) throws -> String
@@ -154,6 +159,13 @@ public extension AutomationHost {
       throw AutomationError("This host cannot change the extended RAM.")
     }
     try reset(cold: cold, mode: mode, clock8MHz: clock8MHz)
+  }
+
+  func reset(cold: Bool, mode: BootMode?, clock8MHz: Bool?, extRAMCards: Int?, pcgEnabled: Bool?) throws {
+    guard pcgEnabled == nil else {
+      throw AutomationError("This host cannot change the PCG-8800.")
+    }
+    try reset(cold: cold, mode: mode, clock8MHz: clock8MHz, extRAMCards: extRAMCards)
   }
 }
 

@@ -58,6 +58,25 @@ package final class Machine: @unchecked Sendable {
   /// PC-8801MC CD-ROM drive. Present on every machine; it only answers when
   /// `cdDriveInstalled` and the CD BIOS were in place at the last reset.
   package let cdrom: CDROMDrive
+  /// PCG-8800 card. Only connected while `pcgEnabled`; its ports are
+  /// write-only and the display keeps the CG ROM until software selects PCG
+  /// RAM.
+  package let pcg: PCG8800
+
+  /// Whether the PCG-8800 card is fitted. On by default. Off, the card is
+  /// back in its power-on state and disconnected: its ports reach nothing,
+  /// as on a machine without one, the text display uses the CG ROM, and it
+  /// makes no sound. Takes effect at once; travels in save states.
+  package var pcgEnabled: Bool = true {
+    didSet {
+      guard pcgEnabled != oldValue else { return }
+      bus.pcg = pcgEnabled ? pcg : nil
+      pcg.reset()
+    }
+  }
+
+  /// The card while it is fitted.
+  package var fittedPCG: PCG8800? { pcgEnabled ? pcg : nil }
   package let mouse: Mouse
 
   /// Total T-states elapsed since reset
@@ -332,6 +351,7 @@ package final class Machine: @unchecked Sendable {
     self.mouse = Mouse()
     self.cdrom = CDROMDrive()
     self.cdrom.cpuClockHz = 7_987_248.0
+    self.pcg = PCG8800(sampleRate: YM2608.sampleRate)
 
     // Wire up: Bus holds weak refs to components
     bus.keyboard = keyboard
@@ -345,12 +365,16 @@ package final class Machine: @unchecked Sendable {
     bus.cassette = cassette
     bus.mouse = mouse
     bus.cdrom = cdrom
+    bus.pcg = pcg
     cdrom.dma = dma
     cdrom.writeMemory = { [unowned bus] address, value in
       bus.dmaWrite(address, value: value)
     }
     sound.externalSampleSource = { [unowned cdrom] in
       cdrom.nextSample()
+    }
+    sound.speakerLevelSource = { [unowned self] in
+      self.fittedPCG?.nextSampleLevel() ?? 0
     }
 
     // Wire CRTC VSYNC → interrupt controller + bus VRTC flag
@@ -422,6 +446,7 @@ package final class Machine: @unchecked Sendable {
     mouse.reset()
     cdrom.reset()
     cdrom.enabled = isCDDriveFitted
+    pcg.reset(preserveRAM: preserveRAM)
     bus.cdBiosMapped = cdrom.enabled
     totalTStates = 0
     rtcCounter = 0

@@ -262,6 +262,7 @@ extension PC88 {
       let u32 = raw.bindMemory(to: UInt32.self)
       for i in 0..<pixelCount { u32[i] = backgroundPixel }
     }
+    machine.fontROM.applyPCG(machine.fittedPCG)
     ScreenRenderer().renderTextOverlay(
       textData: chars,
       attrData: attrs,

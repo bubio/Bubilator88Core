@@ -417,6 +417,13 @@ public func b88_set_memory_wait_dip(_ handle: UnsafeMutableRawPointer?, _ on: In
   context(handle)?.pc88.memoryWaitDip = (on != 0)
 }
 
+/// PCG-8800: 1 = fitted (the default), 0 = not. Takes effect at once and
+/// clears the card; save states carry it.
+@_cdecl("b88_set_pcg_enabled")
+public func b88_set_pcg_enabled(_ handle: UnsafeMutableRawPointer?, _ on: Int32) {
+  context(handle)?.pc88.pcgEnabled = (on != 0)
+}
+
 /// CPU overclock multiplier: the CPU runs `multiplier`× faster while the
 /// CRTC, sound and RTC keep real time. 1 = real speed; values below 1 are
 /// clamped to 1.

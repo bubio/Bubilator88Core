@@ -307,6 +307,20 @@ struct AutomationTests {
     #expect(f.host.pc88.extRAMCards == 1)
   }
 
+  @Test func resetFitsOrRemovesThePCG() throws {
+    let f = try Fixture()
+    #expect(f.text("status").contains(#""pcg":true"#))
+    #expect(f.call("reset", ["pcg": false])["isError"] == false)
+    #expect(!f.host.pc88.pcgEnabled)
+    #expect(f.text("status").contains(#""pcg":false"#))
+    #expect(f.call("reset", ["warm": true, "pcg": true])["isError"] == true)
+    #expect(f.call("reset", ["pcg": true, "ext_ram": "2mb"])["isError"] == true)
+    #expect(f.call("reset", ["pcg": "on"])["isError"] == true)
+    #expect(!f.host.pc88.pcgEnabled)
+    #expect(f.call("reset", ["pcg": true])["isError"] == false)
+    #expect(f.host.pc88.pcgEnabled)
+  }
+
   @Test func headlessHostStartsWithTheExtendedRAMAsked() throws {
     let pc88 = PC88()
     pc88.loadROM(.n88Basic, data: [UInt8](repeating: 0, count: 0x8000))

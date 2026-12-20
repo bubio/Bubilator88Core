@@ -1,3 +1,5 @@
+import Peripherals
+
 /// FontROM — provides character glyph patterns for text display.
 ///
 /// PC-8801 font: 256 characters, each 8×8 pixels (1 byte per row).
@@ -9,7 +11,12 @@
 package final class FontROM {
 
   /// Font data: 256 characters × 8 bytes per character = 2048 bytes.
-  package var data: [UInt8]
+  package var data: [UInt8] {
+    didSet {
+      displayData = data
+      composedGeneration = nil
+    }
+  }
 
   /// Semi-graphic pattern table (256 chars × 8 rows).
   /// Each 8×8 cell is divided into a 2-column × 4-row grid.
@@ -19,8 +26,17 @@ package final class FontROM {
   /// Whether an external font ROM was loaded
   package var isLoaded: Bool = false
 
+  /// What the text display draws: `data`, or `data` with codes a PCG-8800
+  /// replaces. `glyphRow(code:row:)` reads this.
+  package private(set) var displayData: [UInt8]
+
+  /// The PCG generation `displayData` was composed from; nil when it is
+  /// plain `data`.
+  private var composedGeneration: Int?
+
   package init() {
     self.data = BuiltInANKFont.bytes
+    self.displayData = BuiltInANKFont.bytes
     self.sgPattern = FontROM.generateSGPattern()
   }
 
@@ -30,6 +46,22 @@ package final class FontROM {
       data = Array(romData.prefix(2048))
       isLoaded = true
     }
+  }
+
+  /// Bring `displayData` up to date with the PCG's RAM and code selection.
+  /// Cheap when nothing changed since the last call. Nil, for no card, puts
+  /// the CG ROM back.
+  package func applyPCG(_ pcg: PCG8800?) {
+    guard let pcg else {
+      if composedGeneration != nil {
+        displayData = data
+        composedGeneration = nil
+      }
+      return
+    }
+    guard composedGeneration != pcg.generation else { return }
+    composedGeneration = pcg.generation
+    displayData = pcg.composeGlyphs(rom: data) ?? data
   }
 
   /// Get the glyph pattern for a character code.
@@ -42,12 +74,13 @@ package final class FontROM {
     return Array(data[offset..<offset + 8])
   }
 
-  /// Get a single row of a glyph (0-7). No allocation.
+  /// Get a single row of a glyph (0-7) as the text display draws it, PCG
+  /// included. No allocation.
   @inline(__always)
   package func glyphRow(code: UInt8, row: Int) -> UInt8 {
     let offset = Int(code) * 8 + row
-    guard offset < data.count else { return 0 }
-    return data[offset]
+    guard offset < displayData.count else { return 0 }
+    return displayData[offset]
   }
 
   /// Get a single row of a semi-graphic glyph (0-7). No allocation.

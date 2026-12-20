@@ -41,6 +41,10 @@ public typealias B88MCPSetWriteProtect = @convention(c) (UnsafeMutableRawPointer
 /// only; the B88MCPReset call that follows (always cold) fits it, as the
 /// app's own reset does after the setting changes.
 public typealias B88MCPSetExtRAM = @convention(c) (UnsafeMutableRawPointer?, Int32, UnsafeMutableRawPointer?) -> Void
+/// on: 1 = PCG-8800 fitted, 0 = not. Change the app's setting only; the
+/// B88MCPReset call that follows (always cold) applies it, as the app's own
+/// reset does after the setting changes.
+public typealias B88MCPSetPCG = @convention(c) (UnsafeMutableRawPointer?, Int32, UnsafeMutableRawPointer?) -> Void
 
 private final class AppHostResult {
   var error: String?
@@ -93,6 +97,7 @@ private final class TypedAppAutomationHost: CAppSessionHost {
   var frameAfter: B88MCPRunFrameAfter?
   var writeProtect: B88MCPSetWriteProtect?
   var extRAM: B88MCPSetExtRAM?
+  var pcg: B88MCPSetPCG?
   // Sessions are serial. Reuse this small result cell; hot callbacks allocate
   // neither a JSON payload nor an output byte buffer.
   private let result = AppHostResult()
@@ -207,6 +212,22 @@ private final class TypedAppAutomationHost: CAppSessionHost {
     }
     try reset(cold: cold, mode: mode, clock8MHz: clock8MHz)
   }
+  func reset(cold: Bool, mode: BootMode?, clock8MHz: Bool?, extRAMCards: Int?, pcgEnabled: Bool?) throws {
+    // Check everything the extended RAM path checks too, before the app's
+    // setting changes: a failed reset must leave it alone.
+    if pcgEnabled != nil {
+      guard cold else { throw AutomationError("The PCG-8800 changes at a cold reset only.") }
+      guard pcg != nil else { throw AutomationError("This host cannot change the PCG-8800.") }
+    }
+    if extRAMCards != nil {
+      guard cold else { throw AutomationError("The extended RAM changes at a cold reset only.") }
+      guard extRAM != nil else { throw AutomationError("This host cannot change the extended RAM.") }
+    }
+    if let pcgEnabled, let pcg {
+      try call { pcg(user, pcgEnabled ? 1 : 0, $0) }
+    }
+    try reset(cold: cold, mode: mode, clock8MHz: clock8MHz, extRAMCards: extRAMCards)
+  }
   func mountDisk(drive: Int, url: URL, imageIndex: Int, writeProtected: Bool) throws -> String {
     try url.path.withCString { path in
       try call { mount(user, Int32(drive), path, Int32(imageIndex), writeProtected ? 1 : 0, $0) }
@@ -276,6 +297,17 @@ public func b88_mcp_app_session_set_ext_ram(_ session: UnsafeMutableRawPointer?,
                                             _ callback: B88MCPSetExtRAM?) -> Int32 {
   guard let host = typedHost(session) else { return 0 }
   host.extRAM = callback
+  return 1
+}
+
+/// Give a typed app session its PCG-8800 callback, B88MCPSetPCG. Same rules
+/// as b88_mcp_app_session_set_frame_after. Without it the reset tool's pcg
+/// fails.
+@_cdecl("b88_mcp_app_session_set_pcg")
+public func b88_mcp_app_session_set_pcg(_ session: UnsafeMutableRawPointer?,
+                                        _ callback: B88MCPSetPCG?) -> Int32 {
+  guard let host = typedHost(session) else { return 0 }
+  host.pcg = callback
   return 1
 }
 

@@ -46,6 +46,9 @@ struct CApiTests {
       #expect(b88_get_cpu_overclock(h) == 4)
       b88_set_force_opn(h, 1)
       #expect(b88_get_force_opn(h) == 1)
+      #expect(b88_get_pcg_enabled(h) == 1)  // fitted by default
+      b88_set_pcg_enabled(h, 0)
+      #expect(b88_get_pcg_enabled(h) == 0)
     }
   }
 

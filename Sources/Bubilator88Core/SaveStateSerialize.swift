@@ -751,6 +751,11 @@ extension Machine {
     sections.append((tag: SaveStateFile.fourCC("DICT"),
                      data: [bus.dictionaryBank, bus.dictionaryMapped ? 1 : 0]))
 
+    // PCG-8800 RAM, code selection and 8253. A section of its own so states
+    // stay readable by versions that predate it.
+    // Byte 0: whether the card is fitted; then the card.
+    sections.append((tag: SaveStateFile.fourCC("PCG "), data: [pcgEnabled ? 1 : 0] + pcg.serializeState()))
+
     // Metadata JSON
     let disk0Name = subSystem.drives[0]?.name ?? ""
     let disk1Name = subSystem.drives[1]?.name ?? ""
@@ -823,6 +828,16 @@ extension Machine {
     } else {
       cdrom.restoreAbsent()
       bus.cdBiosMapped = false
+    }
+
+    if let blob = sections[SaveStateFile.fourCC("PCG ")], blob.count > 1 {
+      pcgEnabled = blob[0] != 0
+      if !pcg.deserializeState(Array(blob[1...])) { pcg.reset(preserveRAM: true) }
+    } else {
+      // A state from before the PCG existed ran without one: whatever the
+      // program defined went nowhere, so a fitted card would show its
+      // power-on fill as soon as the program selected PCG RAM.
+      pcgEnabled = false
     }
 
     if let dict = sections[SaveStateFile.fourCC("DICT")], dict.count >= 2 {
