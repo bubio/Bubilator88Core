@@ -576,6 +576,14 @@ public final class PC88: @unchecked Sendable {
     return samples
   }
 
+  /// Whether software has written to the ADPCM RAM since the last call, which
+  /// is how a game loads its samples. Clears the flag.
+  public func takeADPCMLoadActivity() -> Bool {
+    let written = machine.sound.adpcmRAMWritten
+    machine.sound.adpcmRAMWritten = false
+    return written
+  }
+
   /// Nudge the sound chip's sample clock so its output keeps pace with the
   /// host's audio device. The frame pacer and the device clock drift apart
   /// slowly; left alone the host's queue grows (latency) or runs dry

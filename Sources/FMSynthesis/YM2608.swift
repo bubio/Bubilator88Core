@@ -1200,7 +1200,12 @@ package final class YM2608 {
     adpcmPlaybackDelta = max(1, (deltaN * adpcmBase) >> 16)
   }
 
+  /// Set by every CPU write to ADPCM RAM, until the host clears it. Host
+  /// bookkeeping, not chip state, so save states leave it out.
+  package var adpcmRAMWritten = false
+
   private func writeADPCMRAMByte(_ value: UInt8) {
+    adpcmRAMWritten = true
     if adpcmUsesEightBitRAMLayout {
       let base = Int((adpcmMemAddr >> 4) & 0x7FFF)
       let bank = Int((adpcmMemAddr >> 1) & 0x07)

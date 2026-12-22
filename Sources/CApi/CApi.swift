@@ -656,6 +656,13 @@ public func b88_disk_access(_ handle: UnsafeMutableRawPointer?,
   out1?.pointee = (access.count > 1 && access[1]) ? 1 : 0
 }
 
+/// Read and clear the ADPCM RAM write flag: 1 if software has written samples
+/// into the sound chip's memory since the last call, else 0.
+@_cdecl("b88_adpcm_load_activity")
+public func b88_adpcm_load_activity(_ handle: UnsafeMutableRawPointer?) -> Int32 {
+  (context(handle)?.pc88.takeADPCMLoadActivity() ?? false) ? 1 : 0
+}
+
 /// Read and clear the per-drive FDD *sound* events: seek-step count (mechanical
 /// head movement — a COUNT, since several steps can land in one sampled frame;
 /// see `B88Context.fddSeekCount`) and read/write access (buzz, a 0/1 pulse),
