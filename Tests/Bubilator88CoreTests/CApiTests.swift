@@ -196,6 +196,7 @@ struct CApiTests {
       b88_eject_cd(h)
       #expect(b88_cd_track_count(h) == 0)
       #expect(b88_cd_activity(h) == 0)
+      #expect(b88_adpcm_load_activity(h) == 0)
 
       b88_set_cd_drive(h, 1)
       b88_reset(h, 0)

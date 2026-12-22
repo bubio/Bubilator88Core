@@ -222,6 +222,28 @@ struct PC88Tests {
     #expect(pc88.takeDiskActivity() == [false, false])
   }
 
+  @Test func adpcmLoadActivityIsTakenOnceAndIgnoresPlaybackRegisters() {
+    let pc88 = PC88()
+    let sound = pc88.machine.sound
+    func writeExt(_ address: UInt8, _ value: UInt8) {
+      sound.writeExtAddr(address)
+      sound.writeExtData(value)
+    }
+    #expect(!pc88.takeADPCMLoadActivity())
+
+    // Registers alone, and data sent while not in memory-write mode.
+    writeExt(0x01, 0xC0)
+    writeExt(0x08, 0x12)
+    #expect(!pc88.takeADPCMLoadActivity())
+
+    writeExt(0x00, 0x60)  // memory write
+    writeExt(0x04, 0xFF)
+    writeExt(0x05, 0xFF)
+    writeExt(0x08, 0x12)
+    #expect(pc88.takeADPCMLoadActivity())
+    #expect(!pc88.takeADPCMLoadActivity())
+  }
+
   @Test func dirtyDiskImageIsTakenOnce() throws {
     let pc88 = PC88()
     var disk = D88Disk()
