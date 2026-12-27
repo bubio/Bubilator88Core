@@ -483,7 +483,8 @@ import Observation
   public func startPIOFlowStream(to url: URL) throws {
     lock.lock(); defer { lock.unlock() }
     closeStreamLocked()
-    FileManager.default.createFile(atPath: url.path, contents: nil)
+    // A failure here surfaces as the throw from FileHandle below.
+    _ = FileManager.default.createFile(atPath: url.path, contents: nil)
     streamFileHandle = try FileHandle(forWritingTo: url)
     streamSeq = 0
     streamBuffer.removeAll(keepingCapacity: true)

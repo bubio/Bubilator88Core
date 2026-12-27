@@ -585,7 +585,7 @@ func runScriptMode(scriptPath: String) -> Never {
   var scriptCpuTraceHandle: FileHandle?
   var scriptCpuTraceSeq: Int = 0
   if let cpuTracePath {
-    FileManager.default.createFile(atPath: cpuTracePath, contents: nil)
+    _ = FileManager.default.createFile(atPath: cpuTracePath, contents: nil)
     scriptCpuTraceHandle = FileHandle(forWritingAtPath: cpuTracePath)
     let targetCPU: Z80 = (cpuTraceWhich == "sub") ? machine.subSystem.subCpu : machine.cpu
     let limit = cpuTraceLimit
@@ -613,7 +613,7 @@ func runScriptMode(scriptPath: String) -> Never {
       return UInt16(s.hasPrefix("0x") ? String(s.dropFirst(2)) : s, radix: 16)
     })
     let withReads = ProcessInfo.processInfo.environment["BOOTTEST_PORT_TRACE_READS"] == "1"
-    FileManager.default.createFile(atPath: path, contents: nil)
+    _ = FileManager.default.createFile(atPath: path, contents: nil)
     scriptPortTraceHandle = FileHandle(forWritingAtPath: path)
     let existing = machine.bus.onIOAccess
     machine.bus.onIOAccess = { [unowned machine] port, value, isWrite in
@@ -1583,7 +1583,7 @@ if let diskData = try? Data(contentsOf: URL(fileURLWithPath: diskPath)) {
     var pioFlowSeq: Int = 0
     var pioFlowHandle: FileHandle?
     if let pioFlowPath {
-      FileManager.default.createFile(atPath: pioFlowPath, contents: nil)
+      _ = FileManager.default.createFile(atPath: pioFlowPath, contents: nil)
       pioFlowHandle = FileHandle(forWritingAtPath: pioFlowPath)
       dm.subSystem.pio.onPIOAccess = { [weak dm] event in
         guard let dm, let handle = pioFlowHandle else { return }
@@ -1625,7 +1625,7 @@ if let diskData = try? Data(contentsOf: URL(fileURLWithPath: diskPath)) {
     var cpuTraceHandle: FileHandle?
     var cpuTraceSeq: Int = 0
     if let cpuTracePath {
-      FileManager.default.createFile(atPath: cpuTracePath, contents: nil)
+      _ = FileManager.default.createFile(atPath: cpuTracePath, contents: nil)
       cpuTraceHandle = FileHandle(forWritingAtPath: cpuTracePath)
       let targetCPU: Z80 = (cpuTraceWhich == "sub") ? dm.subSystem.subCpu : dm.cpu
       let limit = cpuTraceLimit
@@ -1653,7 +1653,7 @@ if let diskData = try? Data(contentsOf: URL(fileURLWithPath: diskPath)) {
     var fdcDataTraceHandle: FileHandle?
     var fdcDataTraceSeq: Int = 0
     if !fdcDataTracePath.isEmpty {
-      FileManager.default.createFile(atPath: fdcDataTracePath, contents: nil)
+      _ = FileManager.default.createFile(atPath: fdcDataTracePath, contents: nil)
       fdcDataTraceHandle = FileHandle(forWritingAtPath: fdcDataTracePath)
       dm.subSystem.fdc.onReadDataByte = { [weak dm] byte, wasReady, dataIdx, sectorIdx, bufCount, seekAny in
         guard let dm, let handle = fdcDataTraceHandle else { return }
