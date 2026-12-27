@@ -52,14 +52,27 @@ mkdir "$work/base"
 git archive "$base" | tar -x -C "$work/base"
 swift build --package-path "$work/base" --target Bubilator88Core
 swift build --target Bubilator88Core
-base_modules="$(swift build --package-path "$work/base" --show-bin-path)/Modules"
-head_modules="$(swift build --show-bin-path)/Modules"
+
+# .swiftmodule の置き場所。Swift 6.3 までは bin の下の Modules、6.4 からは bin の直下。
+modules_dir() {  # <package dir>
+    local bin
+    bin="$(swift build --package-path "$1" --show-bin-path)"
+    if [ -d "$bin/Modules" ]; then
+        echo "$bin/Modules"
+    else
+        echo "$bin"
+    fi
+}
+base_modules="$(modules_dir "$work/base")"
+head_modules="$(modules_dir "$pkg_root")"
 
 sdk="$(xcrun --show-sdk-path)"
 
 # 公開されない宣言 (package / internal) と @_spi(Debug) を JSON から取り除く。
-strip_hidden() {
-    python3 - "$1" <<'PY'
+# swift-api-digester はモジュールを読み込めなくても成功で終わり、空の API を書き出す。
+# 空どうしを比べると必ず「変更なし」になるので、空なら失敗にする。
+strip_hidden() {  # <json> <module>
+    python3 - "$1" "$2" <<'PY'
 import json, sys
 
 def visible(node):
@@ -70,10 +83,12 @@ def prune(node):
         node["children"] = [prune(c) for c in node["children"] if visible(c)]
     return node
 
-path = sys.argv[1]
+path, module = sys.argv[1:]
 with open(path) as f:
     root = json.load(f)
 prune(root["ABIRoot"])
+if not root["ABIRoot"].get("children"):
+    sys.exit(f"error: {module} の公開 API を読み取れなかった")
 with open(path, "w") as f:
     json.dump(root, f)
 PY
@@ -81,7 +96,7 @@ PY
 
 dump() {  # <modules dir> <module> <output>
     xcrun swift-api-digester -dump-sdk -sdk "$sdk" -I "$1" -module "$2" -o "$3"
-    strip_hidden "$3"
+    strip_hidden "$3" "$2"
 }
 
 allowlist="$pkg_root/api-breakage-allowlist.txt"
