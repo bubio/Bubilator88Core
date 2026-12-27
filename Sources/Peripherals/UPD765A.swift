@@ -276,7 +276,9 @@ package final class UPD765A {
   /// depend on that tail to keep their boot sequence on rails.
   package var executionReadSectors: [D88Disk.Sector] = []
   package var executionWriteSectors: [D88Disk.Sector] = []
-  package var executionWriteTrack: Int = 0
+  /// D88 track of each entry in `executionWriteSectors`. A multi-track write
+  /// covers two: head 0's and then head 1's.
+  package var executionWriteTracks: [Int] = []
   package var executionCurrentSectorIndex: Int = 0
 
   /// Countdown for the end-of-read grace period. Armed only after the host
@@ -353,7 +355,7 @@ package final class UPD765A {
     executionUsesLogicalSequence = false
     executionReadSectors = []
     executionWriteSectors = []
-    executionWriteTrack = 0
+    executionWriteTracks = []
     executionCurrentSectorIndex = 0
     readGraceClocks = 0
   }
@@ -1308,9 +1310,27 @@ package final class UPD765A {
       st0 = UInt8(us) | UInt8(hd << 2)
       st1 = 0; st2 = 0
 
-      executionWriteTrack = writeCandidate.track
       executionWriteSectors = writeCandidate.sectors
-      executionSectorSequence = writeCandidate.sectors.map { (h: Int($0.h), r: $0.r) }
+      executionWriteTracks = writeCandidate.sectors.map { _ in writeCandidate.track }
+
+      // MT (Multi-Track): once head 0 has been written through EOT, continue
+      // with R=1 on head 1. Makakara (摩訶迦羅) writes and verifies whole
+      // cylinders of its player disk this way.
+      let head1Track = writeCandidate.track | 1
+      if mt && hd == 0 && writeCandidate.sectors.last?.r == eot,
+         let head1 = resolveWriteSequence(
+           disk: disk,
+           track: head1Track,
+           startC: chrn.c,
+           startH: 1,
+           startR: 1,
+           startN: chrn.n,
+           eot: eot
+         ) {
+        executionWriteSectors += head1.sectors
+        executionWriteTracks += head1.sectors.map { _ in head1.track }
+      }
+      executionSectorSequence = executionWriteSectors.map { (h: Int($0.h), r: $0.r) }
       executionCurrentSectorIndex = 0
       executionStartR = chrn.r
       executionStartH = chrn.h
@@ -1380,7 +1400,7 @@ package final class UPD765A {
     let sectorData = Array(dataBuffer.prefix(dataBufferExpectedSize))
     _ = writeSector?(
       us,
-      executionWriteTrack,
+      executionWriteTracks[executionCurrentSectorIndex],
       sector.c,
       sector.h,
       sector.r,
@@ -1723,13 +1743,18 @@ package final class UPD765A {
     //
     // So we just mark the sector we stopped on in `chrn` for the result
     // bytes and transition to result phase. No redundant re-flush.
+    var completedHead = hd
     if !executionWriteSectors.isEmpty {
       let idx = min(executionCurrentSectorIndex, executionWriteSectors.count - 1)
       let sector = executionWriteSectors[idx]
       chrn = (c: sector.c, h: sector.h, r: sector.r, n: sector.n)
+      // TC on a sector boundary finds the next sector loaded but untouched;
+      // the head that did the work is the previous sector's.
+      let completed = dataIndex == 0 && idx > 0 ? idx - 1 : idx
+      completedHead = executionWriteTracks[completed] & 1
     }
 
-    st0 = UInt8(us) | UInt8(hd << 2)
+    st0 = UInt8(us) | UInt8(completedHead << 2)
     st1 = 0; st2 = 0
     setResult7()
     phase = .result

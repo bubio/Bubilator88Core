@@ -793,6 +793,73 @@ struct UPD765ATests {
     #expect(written?.data[255] == 0xFF)
   }
 
+  /// Start a Write Data with MT set over R=1...2 on a disk with two N=1
+  /// sectors a side.
+  private func startMultiTrackWrite(_ fdc: UPD765A) {
+    fdc.writeData(0xC5)  // MT + MFM + Write Data
+    fdc.writeData(0x00)  // drive 0, head 0
+    fdc.writeData(0)     // C
+    fdc.writeData(0)     // H
+    fdc.writeData(1)     // R
+    fdc.writeData(1)     // N
+    fdc.writeData(2)     // EOT
+    fdc.writeData(0x1B)  // GPL
+    fdc.writeData(0xFF)  // DTL
+  }
+
+  private func makeMultiTrackWriteFDC() -> (UPD765A, () -> D88Disk?) {
+    let blank = [UInt8](repeating: 0xE5, count: 256)
+    var disks: [D88Disk?] = [
+      makeTwoHeadDisk(n: 1,
+                      head0: [(r: 1, data: blank), (r: 2, data: blank)],
+                      head1: [(r: 1, data: blank), (r: 2, data: blank)]),
+      nil
+    ]
+    let fdc = UPD765A()
+    fdc.drives = { disks }
+    fdc.writeSector = { drive, track, c, h, r, data in
+      disks[drive]?.writeSector(track: track, c: c, h: h, r: r, data: data) ?? false
+    }
+    return (fdc, { disks[0] })
+  }
+
+  /// Makakara (摩訶迦羅) writes both sides of a cylinder with one command.
+  @Test("MT WriteData continues on head 1 after EOT")
+  func multiTrackWriteCrossesToHead1() {
+    let (fdc, disk) = makeMultiTrackWriteFDC()
+    startMultiTrackWrite(fdc)
+
+    let sectors = (1...4).map { [UInt8](repeating: UInt8($0), count: 256) }
+    writeExecutionBytes(fdc, bytes: Array(sectors.joined()))
+
+    #expect(fdc.phase == .result)
+    let results = readResults(fdc)
+    #expect(results[0] == 0x04)  // Normal termination, ended on head 1
+    #expect(results[1] == 0)
+    #expect(disk()?.readSector(track: 0, c: 0, h: 0, r: 1) == sectors[0])
+    #expect(disk()?.readSector(track: 0, c: 0, h: 0, r: 2) == sectors[1])
+    #expect(disk()?.readSector(track: 1, c: 0, h: 1, r: 1) == sectors[2])
+    #expect(disk()?.readSector(track: 1, c: 0, h: 1, r: 2) == sectors[3])
+  }
+
+  @Test("MT WriteData stopped by TC at the end of head 0 leaves head 1 alone")
+  func multiTrackWriteStoppedByTCStaysOnHead0() {
+    let (fdc, disk) = makeMultiTrackWriteFDC()
+    startMultiTrackWrite(fdc)
+
+    writeExecutionBytes(fdc, bytes: [UInt8](repeating: 0x11, count: 512))
+    #expect(fdc.phase == .execution)
+    fdc.terminalCount()
+
+    #expect(fdc.phase == .result)
+    let results = readResults(fdc)
+    #expect(results[0] == 0x00)
+    #expect(results[1] == 0)
+    let blank = [UInt8](repeating: 0xE5, count: 256)
+    #expect(disk()?.readSector(track: 0, c: 0, h: 0, r: 2) == [UInt8](repeating: 0x11, count: 256))
+    #expect(disk()?.readSector(track: 1, c: 0, h: 1, r: 1) == blank)
+  }
+
   @Test("WriteData targets current PCN track, not command cylinder track")
   func writeDataUsesCurrentTrack() {
     var disk = D88Disk()
