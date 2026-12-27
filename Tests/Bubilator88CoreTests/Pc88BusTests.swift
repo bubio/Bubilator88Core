@@ -861,6 +861,21 @@ struct Pc88BusTests {
     #expect(bus.kanjiAddr1 == 0)
   }
 
+  /// The loader of テニスフリーク stores 88H at FFFF, drops to BASIC's Ok and
+  /// starts the game only if a RESET finds the 88H still there. BASIC takes
+  /// its stack from EB07 on the way, and nothing has set that yet.
+  @Test func powerOnResetKeepsAnUnsetBASICStackOffFFFF() {
+    let bus = Pc88Bus()
+    bus.reset()
+    let stack = UInt16(bus.mainRAM[0xEB07]) | UInt16(bus.mainRAM[0xEB08]) << 8
+    // The first push writes stack-1 and stack-2.
+    #expect(stack == 0xFFFF)
+
+    bus.mainRAM[0xEB07] = 0xFD
+    bus.reset(preserveRAM: true)
+    #expect(bus.mainRAM[0xEB07] == 0xFD)
+  }
+
   @Test func powerOnResetEndsTextRAMWithTheMainRAMTailPattern() {
     let bus = Pc88Bus()
     bus.reset()
