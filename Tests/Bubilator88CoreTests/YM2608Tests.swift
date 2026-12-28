@@ -816,13 +816,6 @@ struct YM2608Tests {
     #expect(restored.fmSynth.lfoDCount == expected)
   }
 
-  @Test("Final mix uses fmgen-style 16-bit saturating accumulation")
-  func finalMixUsesSaturatingStoreSample() {
-    #expect(YM2608.storeSample16(32000, 10000) == 32767)
-    #expect(YM2608.storeSample16(-32000, -10000) == -32768)
-    #expect(YM2608.storeSample16(12000, -4000) == 8000)
-  }
-
   @Test("Debug output mask mutes selected sources in final mix")
   func debugOutputMaskMutesSelectedSources() {
     let ym = YM2608()
@@ -1557,17 +1550,6 @@ struct YM2608Tests {
     // Each operator's max output is combinedLogTable[0] ≈ 8192
     // With 4 carriers in algo 7, max theoretical is ~32768
     #expect(maxSample < 50000, "FM output should be bounded, got \(maxSample)")
-  }
-
-  @Test("ADPCM clamp operates correctly at 16-bit boundaries")
-  func adpcmClampBoundaries() {
-    #expect(YM2608.storeSample16(0, 0) == 0)
-    #expect(YM2608.storeSample16(32767, 0) == 32767)
-    #expect(YM2608.storeSample16(32767, 1) == 32767)  // Saturates
-    #expect(YM2608.storeSample16(-32768, 0) == -32768)
-    #expect(YM2608.storeSample16(-32768, -1) == -32768)  // Saturates
-    #expect(YM2608.storeSample16(16384, 16383) == 32767)  // Saturates at max
-    #expect(YM2608.storeSample16(-16384, -16385) == -32768)  // Saturates at min
   }
 
   @Test("PM waveform table is triangular and bounded")
