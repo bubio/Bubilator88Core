@@ -1821,8 +1821,11 @@ package final class YM2608 {
       adpcmControl1 = value
       // BRDY is latched only in CPU-fed synthesis; drop one left from it.
       adpcmStatusFlags &= ~0x08
-      if wasCPUFed, !adpcmCPUFed {
-        // The manual ends CPU-fed synthesis by clearing START.
+      if value & 0x80 == 0 || (wasCPUFed && !adpcmCPUFed) {
+        // Clearing START ends synthesis, from the CPU or the external memory
+        // (manual §5-2, control 1). fmgen kept external playback running,
+        // and moved the address counter on every start-address write, which
+        // is what let the next sound be heard at all; see case 0x02.
         adpcmPlaying = false
       }
       if (value & 0xE0) == 0xA0, !adpcmPlaying {
@@ -1863,7 +1866,13 @@ package final class YM2608 {
     case 0x02, 0x03:
       // extRegisters already updated by writeExtData before this call
       adpcmStartAddr = UInt32(extRegisters[0x03]) << 8 | UInt32(extRegisters[0x02])
-      adpcmMemAddr = adpcmStartAddr << 6
+      // A transfer takes the address from here, because the manual's
+      // sequences (§5-3) set the mode first. Synthesis does not: it takes the
+      // address when START rises and at each repeat, so the conditions for
+      // the next pass can be written while this one plays.
+      if !adpcmPlaying {
+        adpcmMemAddr = adpcmStartAddr << 6
+      }
 
     case 0x04, 0x05:
       adpcmStopAddr = UInt32(extRegisters[0x05]) << 8 | UInt32(extRegisters[0x04])
