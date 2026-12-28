@@ -214,15 +214,15 @@ package final class YM2608 {
   private static let ssgClockHz = 3_993_624 / 4
   private static let ssgTonePeriodBase: UInt32 = {
     let scale = Int64(1 << ssgToneShift) / 4
-    return UInt32(scale * Int64(ssgClockHz) / Int64(sampleRate))
+    return UInt32(scale * Int64(ssgClockHz) / Int64(synthesisRate))
   }()
   private static let ssgEnvelopePeriodBase: UInt32 = {
     let scale = Int64(1 << ssgEnvShift) / 4
-    return UInt32(scale * Int64(ssgClockHz) / Int64(sampleRate))
+    return UInt32(scale * Int64(ssgClockHz) / Int64(synthesisRate))
   }()
   private static let ssgNoisePeriodBase: UInt32 = {
     let scale = Int64(1 << ssgNoiseShift) / 4
-    return UInt32(scale * Int64(ssgClockHz) / Int64(sampleRate))
+    return UInt32(scale * Int64(ssgClockHz) / Int64(synthesisRate))
   }()
   private static let ssgToneStepLimit = UInt32(1 << ssgToneShift)
   private static let ssgEnvelopeWrap = UInt32(1 << (ssgEnvShift + 6 + ssgOversamplingShift))
@@ -338,7 +338,11 @@ package final class YM2608 {
   /// the output buffers. Timers, busy status and ADPCM playback (whose EOS
   /// flag programs poll) keep running, so the CPU sees no difference. For
   /// headless runs, where the samples would only be thrown away.
-  package var audioOutputEnabled: Bool = true
+  package var audioOutputEnabled: Bool = true {
+    didSet {
+      if audioOutputEnabled && !oldValue { resetRateConverter() }
+    }
+  }
 
   /// Another stereo source mixed into the output, one sample per output
   /// frame at 44.1kHz: the CD-ROM drive's audio. It is taken only while
@@ -346,8 +350,9 @@ package final class YM2608 {
   /// gives it a buffer of its own, `cdSpatialBuffer`.
   package var externalSampleSource: (() -> (left: Int16, right: Int16))?
 
-  /// A speaker-line source outside the chip, sampled once per output frame:
-  /// the PCG-8800's 8253 voices, as a level from 0 to 1. Mixed like BEEP.
+  /// A speaker-line source outside the chip, sampled once per synthesis
+  /// sample (`synthesisRate`): the PCG-8800's 8253 voices, as a level from 0
+  /// to 1. Mixed like BEEP.
   package var speakerLevelSource: (() -> Double)?
 
   /// Full-scale amplitude of `speakerLevelSource`, as a fraction of full
@@ -458,8 +463,12 @@ package final class YM2608 {
     fmPanDetected = (0..<6).contains { !(fmSynth.ch[$0].panLeft && fmSynth.ch[$0].panRight) }
   }
 
-  /// Audio sample rate for output (default 44100 Hz)
+  /// Output sample rate in Hz: `audioBuffer` and the immersive buffers.
   package static let sampleRate = 44100
+
+  /// Rate in Hz at which every sound source is generated: the chip's own FM
+  /// sample rate, φM / 144. `SampleRateConverter` takes it to `sampleRate`.
+  package static let synthesisRate = 3_993_624 / 72
 
   /// CPU clock rate (Hz) — used for drift-free audio sample timing.
   /// OPNA clock = 3,993,624 Hz; CPU = OPNA × clockRatio.
@@ -479,8 +488,36 @@ package final class YM2608 {
   private static let masterClockHz = 3_993_624 * 2
 
   /// Bresenham accumulator for drift-free audio sample generation.
-  /// Accumulates tStates × sampleRate; emits sample when >= cpuClockHz.
+  /// Accumulates tStates × synthesisRate; emits sample when >= cpuClockHz.
   package var audioSampleAccum: Int = 0
+
+  /// Takes the mix, and the immersive stems when they are on, from
+  /// `synthesisRate` to `sampleRate`. Like the other delay lines it is not
+  /// part of the save state.
+  private var rateConverter = SampleRateConverter(pairs: 5)
+
+  /// Pairs in `rateConverter`.
+  private enum ConverterPair {
+    static let mix = 0
+    static let fm = 1
+    static let ssg = 2
+    static let adpcm = 3
+    static let rhythm = 4
+    static let stems = 1...4
+  }
+
+  /// Whether the last sample wrote the stem pairs of `rateConverter`.
+  private var convertingStems = false
+
+  /// Drop the samples inside the rate converter. Internal so the save-state
+  /// deserializer can drop those of the pre-load scene.
+  func resetRateConverter() {
+    rateConverter.reset()
+  }
+
+  /// The largest output value: a full-scale 16-bit sample. The rate
+  /// converter's ringing can carry a clipped mix past it.
+  private static let outputMax = Float(FM.sampleMax) / FM.sampleScale
 
   // MARK: - BEEP
 
@@ -521,8 +558,8 @@ package final class YM2608 {
   /// BEEP/SING state as last written, including changes still queued.
   private var latestBeepWrite = (beep: false, sing: false)
 
-  /// Time within the output sample being built, in Bresenham units
-  /// (T-states × sample rate, as `audioSampleAccum`), for which SING was on.
+  /// Time within the synthesis sample being built, in Bresenham units
+  /// (T-states × synthesis rate, as `audioSampleAccum`), for which SING was on.
   private var singUnits = 0
 
   /// As `singUnits`, for time with BEEP on and SING off.
@@ -552,9 +589,9 @@ package final class YM2608 {
     }
 
     let clock = masterClock / 2
-    fmSynth.setRatio(clock: clock, rate: Self.sampleRate)
+    fmSynth.setRatio(clock: clock, rate: Self.synthesisRate)
     setStandaloneSSGClock(clock / 4)
-    adpcmBase = Self.adpcmFixedPointUnit * (clock / 72) / Self.sampleRate
+    adpcmBase = Self.adpcmFixedPointUnit * (clock / 72) / Self.synthesisRate
     updateADPCMPlaybackDelta()
   }
 
@@ -562,7 +599,7 @@ package final class YM2608 {
     standaloneOPNPrescale = prescale
     // The shared FM engine divides its input clock by 72. OPN divides
     // the master clock by 12 times the selected prescale.
-    fmSynth.setRatio(clock: cpuClockHz * (6 / prescale), rate: Self.sampleRate)
+    fmSynth.setRatio(clock: cpuClockHz * (6 / prescale), rate: Self.synthesisRate)
     for channel in 0..<3 {
       for slot in 0..<4 { fmSynth.ch[channel].op[slot].paramChanged = true }
     }
@@ -575,9 +612,9 @@ package final class YM2608 {
 
   private func setStandaloneSSGClock(_ clock: Int) {
     let ssgClock = Int64(clock)
-    ssgToneBase = UInt32((1 << (Self.ssgToneShift - 2)) * ssgClock / Int64(Self.sampleRate))
-    ssgNoiseBase = UInt32((1 << (Self.ssgNoiseShift - 2)) * ssgClock / Int64(Self.sampleRate))
-    ssgEnvelopeBase = UInt32((1 << (Self.ssgEnvShift - 2)) * ssgClock / Int64(Self.sampleRate))
+    ssgToneBase = UInt32((1 << (Self.ssgToneShift - 2)) * ssgClock / Int64(Self.synthesisRate))
+    ssgNoiseBase = UInt32((1 << (Self.ssgNoiseShift - 2)) * ssgClock / Int64(Self.synthesisRate))
+    ssgEnvelopeBase = UInt32((1 << (Self.ssgEnvShift - 2)) * ssgClock / Int64(Self.synthesisRate))
     for channel in 0..<3 { updateSSGToneStep(channel) }
     updateSSGNoiseStep()
     updateSSGEnvelopeStep()
@@ -634,6 +671,7 @@ package final class YM2608 {
     rhythmSpatialBuffer = []
     cdSpatialBuffer = []
     resetPostProcessors()
+    resetRateConverter()
     fmKeyOnMask = 0
     fmSynth.reset()
     // Re-apply the user's debug mute mask: fmSynth.reset() does not touch
@@ -685,7 +723,7 @@ package final class YM2608 {
   /// Synthesis runs in batches behind the CPU, so the change takes effect when
   /// synthesis reaches `tState`, not when the batch starts. Programs that
   /// switch these bits faster than the output rate (PWM volume, chords on the
-  /// 1-bit speaker) are heard as the average level over each output sample.
+  /// 1-bit speaker) are heard as the average level over each synthesis sample.
   package func writeBeepPort(beep: Bool, sing: Bool, at tState: UInt64) {
     guard beep != latestBeepWrite.beep || sing != latestBeepWrite.sing else { return }
     latestBeepWrite = (beep, sing)
@@ -788,25 +826,25 @@ package final class YM2608 {
     beepClock &+= UInt64(tStates)
   }
 
-  /// Advance audio output by `tStates`, emitting the samples that fall in it
-  /// (44100Hz, Bresenham accumulator: no integer truncation drift). BEEP and
-  /// SING hold their current state throughout.
+  /// Advance synthesis by `tStates`, generating the samples that fall in it
+  /// (`synthesisRate`, Bresenham accumulator: no integer truncation drift).
+  /// BEEP and SING hold their current state throughout.
   private func advanceAudio(tStates: Int) {
     guard tStates > 0 else { return }
     let clockHz = cpuClockHz
-    var units = tStates * Self.sampleRate
+    var units = tStates * Self.synthesisRate
     while audioSampleAccum + units >= clockHz {
       let part = max(0, clockHz - audioSampleAccum)
       accumulateBeep(units: part)
       units -= part
       audioSampleAccum += part - clockHz
-      emitAudioSample(clockHz: clockHz)
+      synthesizeSample(clockHz: clockHz)
     }
     audioSampleAccum += units
     accumulateBeep(units: units)
   }
 
-  /// Credit `units` of the current output sample to the BEEP/SING state.
+  /// Credit `units` of the current synthesis sample to the BEEP/SING state.
   @inline(__always)
   private func accumulateBeep(units: Int) {
     if singSignal {
@@ -816,9 +854,9 @@ package final class YM2608 {
     }
   }
 
-  /// BEEP/SING level for the output sample just completed: the fraction of it
-  /// for which the speaker line was high. SING holds the line high; BEEP gates
-  /// a 2400Hz square wave, whose phase is sampled once per output sample.
+  /// BEEP/SING level for the synthesis sample just completed: the fraction of
+  /// it for which the speaker line was high. SING holds the line high; BEEP
+  /// gates a 2400Hz square wave, whose phase is sampled once per sample.
   private func takeBeepSample(clockHz: Int) -> Int {
     defer {
       singUnits = 0
@@ -830,16 +868,14 @@ package final class YM2608 {
     }
     let squareHigh = beepPhase < 0.5  // 50% duty cycle
     let highUnits = singUnits + (squareHigh ? beepOnlyUnits : 0)
-    beepPhase += Self.beepFrequency / Double(Self.sampleRate)
+    beepPhase += Self.beepFrequency / Double(Self.synthesisRate)
     if beepPhase >= 1.0 { beepPhase -= 1.0 }
     let duty = min(1.0, Float(highUnits) / Float(clockHz))
     return Int(Self.beepLevel * FM.sampleScale * duty)
   }
 
-  /// Produce one output sample.
-  private func emitAudioSample(clockHz: Int) {
-    // ADPCM-B decode/interpolate at audio output rate (fmgen
-    // ADPCMBMix runs at output `r`, with adplbase scaled to `r`).
+  /// Generate one sample of every source, and an output frame if one is due.
+  private func synthesizeSample(clockHz: Int) {
     advanceADPCM()
     // Everything below only produces sound. ADPCM above stays: programs
     // poll its EOS flag.
@@ -857,7 +893,7 @@ package final class YM2608 {
       beepSample += Int(Self.speakerSourceLevel * FM.sampleScale * Float(source()))
     }
 
-    var (mixL, mixR) = mixOutputFrame(
+    let (mixL, mixR) = mixOutputFrame(
       fmLeft: fmOutputL,
       fmRight: fmOutputR,
       ssgSample: ssg,
@@ -866,15 +902,68 @@ package final class YM2608 {
       rhythmRight: rhythmOutputR,
       beepSample: beepSample
     )
-    var externalL = 0
-    var externalR = 0
+    rateConverter.write(Float(mixL) / FM.sampleScale, Float(mixR) / FM.sampleScale,
+                        pair: ConverterPair.mix)
+    writeStems(ssgSample: ssg, beepSample: beepSample)
+
+    if rateConverter.advance() { emitOutputFrame() }
+  }
+
+  /// Hand each source on its own to the rate converter, for the immersive
+  /// output.
+  private func writeStems(ssgSample: Float, beepSample: Int) {
+    guard immersiveOutputEnabled else {
+      convertingStems = false
+      return
+    }
+    if !convertingStems {
+      convertingStems = true
+      for pair in ConverterPair.stems { rateConverter.clear(pair: pair) }
+    }
+    let mask = debugOutputMask
+    let scale = FM.sampleScale
+
+    // FM: stereo with original hardware panning, includes BEEP
+    let fmL = mask.contains(.fm) ? Self.saturate16(fmOutputL) : 0
+    let fmR = mask.contains(.fm) ? Self.saturate16(fmOutputR) : 0
+    rateConverter.write(Float(fmL + beepSample) / scale, Float(fmR + beepSample) / scale,
+                        pair: ConverterPair.fm)
+
+    // SSG: mono → stereo (same value both channels)
+    let ssgRaw: Float = mask.contains(.ssg)
+      ? Float(Int((ssgSample * 16384.0).rounded())) / scale
+      : 0
+    rateConverter.write(ssgRaw, ssgRaw, pair: ConverterPair.ssg)
+
+    // ADPCM: stereo with original L/R pan from adpcmControl2
+    let adL = mask.contains(.adpcm) && (adpcmControl2 & 0x80) != 0
+      ? Float(Int(adpcmOutputSample)) / scale : 0
+    let adR = mask.contains(.adpcm) && (adpcmControl2 & 0x40) != 0
+      ? Float(Int(adpcmOutputSample)) / scale : 0
+    rateConverter.write(adL, adR, pair: ConverterPair.adpcm)
+
+    // Rhythm: stereo with original per-instrument panning
+    let rhL = mask.contains(.rhythm) ? Self.saturate16(rhythmOutputL) : 0
+    let rhR = mask.contains(.rhythm) ? Self.saturate16(rhythmOutputR) : 0
+    rateConverter.write(Float(rhL) / scale, Float(rhR) / scale, pair: ConverterPair.rhythm)
+  }
+
+  /// Append the frame the rate converter has due, at `sampleRate`, with
+  /// what belongs to the output rather than the chip: CD audio, already a
+  /// finished 44.1kHz recording, and the CD-mix stage.
+  private func emitOutputFrame() {
+    var (outL, outR) = rateConverter.output(pair: ConverterPair.mix)
+    var externalL: Float = 0
+    var externalR: Float = 0
     if let source = externalSampleSource {
       let (l, r) = source()
-      externalL = Int(l) >> Self.externalSampleShift
-      externalR = Int(r) >> Self.externalSampleShift
-      mixL = Self.storeSample16(mixL, externalL)
-      mixR = Self.storeSample16(mixR, externalR)
+      externalL = Float(Int(l) >> Self.externalSampleShift) / FM.sampleScale
+      externalR = Float(Int(r) >> Self.externalSampleShift) / FM.sampleScale
+      outL += externalL
+      outR += externalR
     }
+    outL = max(-1, min(Self.outputMax, outL))
+    outR = max(-1, min(Self.outputMax, outR))
 
     // Perform a requested delay-line clear here, on the thread that owns
     // them, rather than in the `cdMixEnabled` setter.
@@ -882,71 +971,46 @@ package final class YM2608 {
       postProcessorResetRequested = false
       resetPostProcessors()
     }
-
-    var outL = Float(mixL) / FM.sampleScale
-    var outR = Float(mixR) / FM.sampleScale
-    if cdMixEnabled {
+    let cdMix = cdMixEnabled
+    if cdMix {
       (outL, outR) = postProcessor.process(left: outL, right: outR)
     }
     audioBuffer.append(outL)
     audioBuffer.append(outR)
 
-    if immersiveOutputEnabled {
-      let mask = debugOutputMask
-      let scale = FM.sampleScale
+    // `convertingStems`, not `immersiveOutputEnabled`: the host may switch
+    // that between the two halves of one sample.
+    guard convertingStems else { return }
 
-      // Low-pass only: reverb is suppressed on the immersive path.
-      let cdMix = cdMixEnabled
-      func shaped(_ index: Int, _ l: Float, _ r: Float) -> (Float, Float) {
-        guard cdMix else { return (l, r) }
-        return spatialPostProcessors[index].process(left: l, right: r, reverb: false)
-      }
-
-      // FM: stereo with original hardware panning, includes BEEP
-      let fmL = mask.contains(.fm) ? Self.saturate16(fmOutputL) : 0
-      let fmR = mask.contains(.fm) ? Self.saturate16(fmOutputR) : 0
-      let (fmOutL, fmOutR) = shaped(0, Float(fmL + beepSample) / scale,
-                                    Float(fmR + beepSample) / scale)
-      fmSpatialBuffer.append(fmOutL)
-      fmSpatialBuffer.append(fmOutR)
-
-      // SSG: mono → stereo (same value both channels)
-      let ssgRaw: Float = mask.contains(.ssg)
-        ? Float(Int((ssg * 16384.0).rounded())) / scale
-        : 0
-      let (ssgOutL, ssgOutR) = shaped(1, ssgRaw, ssgRaw)
-      ssgSpatialBuffer.append(ssgOutL)
-      ssgSpatialBuffer.append(ssgOutR)
-
-      // ADPCM: stereo with original L/R pan from adpcmControl2
-      let adRawL = mask.contains(.adpcm) && (adpcmControl2 & 0x80) != 0
-        ? Float(Int(adpcmOutputSample)) / scale : 0
-      let adRawR = mask.contains(.adpcm) && (adpcmControl2 & 0x40) != 0
-        ? Float(Int(adpcmOutputSample)) / scale : 0
-      let (adOutL, adOutR) = shaped(2, adRawL, adRawR)
-      adpcmSpatialBuffer.append(adOutL)
-      adpcmSpatialBuffer.append(adOutR)
-
-      // Rhythm: stereo with original per-instrument panning
-      let rhL = mask.contains(.rhythm) ? Self.saturate16(rhythmOutputL) : 0
-      let rhR = mask.contains(.rhythm) ? Self.saturate16(rhythmOutputR) : 0
-      let (rhOutL, rhOutR) = shaped(3, Float(rhL) / scale, Float(rhR) / scale)
-      rhythmSpatialBuffer.append(rhOutL)
-      rhythmSpatialBuffer.append(rhOutR)
-
-      // CD audio: already a finished recording, so not shaped.
-      cdSpatialBuffer.append(Float(externalL) / scale)
-      cdSpatialBuffer.append(Float(externalR) / scale)
+    // Low-pass only: reverb is suppressed on the immersive path.
+    func stem(_ pair: Int) -> (Float, Float) {
+      let (l, r) = rateConverter.output(pair: pair)
+      guard cdMix else { return (l, r) }
+      return spatialPostProcessors[pair - ConverterPair.fm].process(left: l, right: r, reverb: false)
     }
+    let fm = stem(ConverterPair.fm)
+    fmSpatialBuffer.append(fm.0)
+    fmSpatialBuffer.append(fm.1)
+    let ssg = stem(ConverterPair.ssg)
+    ssgSpatialBuffer.append(ssg.0)
+    ssgSpatialBuffer.append(ssg.1)
+    let adpcm = stem(ConverterPair.adpcm)
+    adpcmSpatialBuffer.append(adpcm.0)
+    adpcmSpatialBuffer.append(adpcm.1)
+    let rhythm = stem(ConverterPair.rhythm)
+    rhythmSpatialBuffer.append(rhythm.0)
+    rhythmSpatialBuffer.append(rhythm.1)
+    cdSpatialBuffer.append(externalL)
+    cdSpatialBuffer.append(externalR)
   }
 
   // MARK: - FM Synthesis
 
-  /// Current FM output samples (updated at FM rate, consumed at audio rate)
+  /// Current FM output samples
   package var fmOutputL: Int = 0
   package var fmOutputR: Int = 0
 
-  /// Current rhythm output samples (updated at FM rate, consumed at audio rate)
+  /// Current rhythm output samples
   package var rhythmOutputL: Int = 0
   package var rhythmOutputR: Int = 0
 
@@ -1037,13 +1101,12 @@ package final class YM2608 {
   /// Advance ADPCM playback by one FM sample period.
   private func advanceADPCM() {
     if adpcmPlaying {
-      // The playback accumulator can fall more than one decode step behind
-      // when a sample's authored playback rate exceeds the 44.1kHz audio
-      // output rate, so fully catch up (decoding every pending nibble)
-      // instead of decoding at most once per output sample. Skipping
-      // nibbles here lets the adaptive step size run away between output
-      // ticks, producing loud, distorted output for samples encoded above
-      // ~44.1kHz.
+      // Delta-N cannot ask for more than one nibble per FM sample, but a
+      // standalone chip clocked above the PC-8801's can fall more than one
+      // decode step behind, so fully catch up (decoding every pending
+      // nibble) instead of decoding at most once per sample. Skipping
+      // nibbles here lets the adaptive step size run away, producing loud,
+      // distorted output.
       while adpcmPlaying && adpcmPlaybackCounter < 0 {
         adpcmPlaybackCounter += Self.adpcmFixedPointUnit
         decodeADPCMOutput()
@@ -1191,9 +1254,9 @@ package final class YM2608 {
     return decoded
   }
 
-  /// fmgen adplbase = 8192 * (clock/72) / outputRate.
-  /// OPNA clock/72 = 55467Hz, output = 44100Hz → 10302.
-  private static let adpcmPlaybackBase: Int = (adpcmFixedPointUnit * 55467) / sampleRate
+  /// fmgen adplbase = 8192 * (clock/72) / outputRate. Synthesis runs at
+  /// clock/72, so this is one unit.
+  private static let adpcmPlaybackBase: Int = adpcmFixedPointUnit
 
   private func updateADPCMPlaybackDelta() {
     let deltaN = max(256, Int(adpcmDeltaN))
@@ -1399,6 +1462,15 @@ package final class YM2608 {
     ssgEnvelopeStep = raw > 0
       ? ssgEnvelopeBase / UInt32(raw)
       : ssgEnvelopeBase * 2
+  }
+
+  /// Rebuild every step that depends on `synthesisRate` from the registers.
+  /// Save states store the steps, and older ones were made at 44.1kHz.
+  func refreshRateDependentSteps() {
+    for channel in 0..<3 { updateSSGToneStep(channel) }
+    updateSSGNoiseStep()
+    updateSSGEnvelopeStep()
+    updateADPCMPlaybackDelta()
   }
 
   private func updateSSGOutputLevel(_ ch: Int) {

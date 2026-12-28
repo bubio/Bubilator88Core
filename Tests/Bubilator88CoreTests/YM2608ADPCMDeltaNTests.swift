@@ -38,14 +38,14 @@ struct YM2608ADPCMDeltaNTests {
   }
 
   /// The 256 floor still applies to the playback step, which is what fmgen
-  /// clamps: adplbase = 8192 * (clock/72) / 44100 = 10303, so the smallest
-  /// step is (256 * 10303) >> 16 = 40.
+  /// clamps: adplbase = 8192 * (clock/72) / 55467 = 8192, so the smallest
+  /// step is (256 * 8192) >> 16 = 32.
   @Test("A pair under 256 keeps its bytes but floors the playback step")
   func floorAppliesToStepNotRegisters() {
     let ym = YM2608()
     ym.reset()
     writeExt(ym, 0x09, 0xDD)
     #expect(ym.adpcmDeltaN == 0x00DD)
-    #expect(ym.adpcmPlaybackDelta == (256 * 10303) >> 16)
+    #expect(ym.adpcmPlaybackDelta == (256 * 8192) >> 16)
   }
 }

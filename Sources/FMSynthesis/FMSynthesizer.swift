@@ -863,9 +863,12 @@ package final class FMSynthesizer {
   var channelMask: UInt8 = 0x3F   // FM: bits 0-5
   var rhythmMask:  UInt8 = 0x3F   // Rhythm: bits 0-5
 
-  // Output rate
+  // Generation rate: how often `generateSample()` and `generateRhythm()` are
+  // called. At the PC-8801's clock it is the chip's own FM sample rate, so
+  // `ratio` is exactly 1.0 and the envelope steps every third sample, as on
+  // the chip. Any other ratio rounds that step up to a whole sample.
   var chipClock: Int
-  var outputRate: Int = 44100
+  var outputRate: Int = YM2608.synthesisRate
 
   package init(clock: Int = 3_993_624) {
     chipClock = clock

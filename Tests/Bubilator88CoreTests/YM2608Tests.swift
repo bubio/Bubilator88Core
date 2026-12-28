@@ -1213,9 +1213,8 @@ struct YM2608Tests {
     ym.writeExtAddr(0x00)
     ym.writeExtData(0xA0)
 
-    // Drive a handful of audio output samples; ADPCM now decodes at
-    // 44100Hz (fmgen ADPCMBMix style), so output stays 0 until the
-    // playback counter wraps and triggers the first decode.
+    // Drive a handful of FM samples; ADPCM decodes at that rate, so output
+    // stays 0 until the playback counter wraps and triggers the first decode.
     var samples: [Float] = []
     for _ in 0..<8 {
       ym.tick(tStates: 200)
@@ -1389,28 +1388,32 @@ struct YM2608Tests {
     ym.reset()
     ym.singSignal = true
 
-    ym.tick(tStates: 8000)
-    #expect(ym.audioBuffer.count > 0)
-    // SING produces constant DC level — all non-zero samples should be positive
-    let nonZero = ym.audioBuffer.filter { $0 != 0 }
-    #expect(!nonZero.isEmpty)
-    #expect(nonZero.allSatisfy { $0 > 0 })
+    ym.tick(tStates: 80_000)
+    // SING produces a constant DC level, once the rate converter has filled.
+    let settled = ym.audioBuffer.dropFirst(SampleRateConverter.taps * 2)
+    #expect(!settled.isEmpty)
+    #expect(settled.allSatisfy { abs($0 - 0.15) < 0.001 })
   }
 
   @Test func beepPortChangeTakesEffectAtItsTState() {
     let ym = YM2608()
     ym.reset()
     ym.syncBeepClock(to: 1000)
-    // 8MHz: one output sample is about 181 T-states. SING on for the second
-    // half of the first batch only.
-    let samplesBefore = 20
-    let tStatesBefore = Int((Double(samplesBefore) * 7_987_248 / 44100).rounded(.down))
+    // SING on for the second half of the batch only. 8MHz: one FM sample is
+    // 144 T-states.
+    let samplesBefore = 200
+    let tStatesBefore = samplesBefore * 144
     ym.writeBeepPort(beep: false, sing: true, at: 1000 + UInt64(tStatesBefore))
     ym.tick(tStates: tStatesBefore * 2)
 
     let left = stride(from: 0, to: ym.audioBuffer.count, by: 2).map { ym.audioBuffer[$0] }
-    #expect(left.prefix(samplesBefore - 1).allSatisfy { $0 == 0 })
-    #expect(left.suffix(samplesBefore - 1).allSatisfy { $0 > 0 })
+    // The step passes half level `latency` samples late, to within one frame.
+    let ratio = Double(YM2608.sampleRate) / Double(YM2608.synthesisRate)
+    let expected = Double(samplesBefore + SampleRateConverter.latency) * ratio
+    let half = left.firstIndex { $0 > 0.075 }
+    #expect(half.map { abs(Double($0) - expected) <= 1 } == true)
+    #expect(left.prefix(Int(Double(samplesBefore) * ratio) - 1).allSatisfy { $0 == 0 })
+    #expect(left.suffix(20).allSatisfy { abs($0 - 0.15) < 0.001 })
     #expect(ym.singSignal)
   }
 
@@ -1773,15 +1776,12 @@ struct YM2608Tests {
 
   // MARK: - Prescaler / Ratio / Timing Tests
 
-  @Test("FM ratio matches OPNA clock / 72 prescaler at 44100Hz")
+  @Test("FM ratio is exactly 1.0: one step per chip sample")
   func fmRatioValue() {
-    // OPNA clock = 3,993,624 Hz. FM rate = clock / 72 = 55,467 Hz.
-    // ratio = ((fmclock << ratioBits) + rate/2) / rate
-    //       = ((55467 << 7) + 22050) / 44100
-    //       = (7099776 + 22050) / 44100
-    //       = 7121826 / 44100 = 161 (truncated)
+    // OPNA clock = 3,993,624 Hz. FM rate = clock / 72 = 55,467 Hz, which is
+    // also the rate samples are generated at.
     let synth = FMSynthesizer()
-    #expect(synth.ratio == 161, "ratio should be 161 for OPNA 3,993,624Hz / 72 at 44100Hz output")
+    #expect(synth.ratio == 1 << FM.ratioBits)
   }
 
   @Test("FM multable entry MUL=1,DT2=0 equals 2 × ratio")
@@ -1891,8 +1891,9 @@ struct YM2608Tests {
     let fmRate = opnaClock / 72
     #expect(fmRate == 55_467)
 
-    // This is the rate at which generateSample() is called internally
-    // The output is then downsampled to 44100 Hz via Bresenham
+    // This is the rate at which generateSample() is called internally.
+    // SampleRateConverter takes the mix to 44100 Hz.
+    #expect(YM2608.synthesisRate == fmRate)
   }
 
   @Test("Bresenham audio accumulator produces correct sample count")

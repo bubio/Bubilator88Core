@@ -214,9 +214,18 @@ extension FMSynthesizer {
     rhythmKey = data[pos]; pos += 1
     extendedChannelsEnabled = data[pos] != 0; pos += 1
 
-    // Output rate
+    // Generation rate. Saves made when FM was synthesized at 44.1kHz hold
+    // phase and envelope steps for that rate; rebuild them for this one, or
+    // everything would play 26% fast.
     chipClock = Int(Self.readI64(data, at: &pos))
-    outputRate = Int(Self.readI64(data, at: &pos))
+    let savedRate = Int(Self.readI64(data, at: &pos))
+    if savedRate != outputRate, savedRate > 0 {
+      setRatio(clock: chipClock, rate: outputRate)
+      for c in 0..<6 {
+        for o in 0..<4 { ch[c].op[o].paramChanged = true }
+      }
+      for i in 0..<6 { rhythm[i].step = rhythm[i].step * savedRate / outputRate }
+    }
 
     return true
   }

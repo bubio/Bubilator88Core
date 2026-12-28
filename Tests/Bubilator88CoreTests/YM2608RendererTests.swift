@@ -25,8 +25,13 @@ import Testing
     synth.write(port: .primary, register: 7, value: 0x3E)
     synth.write(port: .primary, register: 8, value: 15)
     let pcm = synth.render(frames: 44_100)
-    return stride(from: 2, to: pcm.count, by: 2).filter {
-      (pcm[$0] > 0) != (pcm[$0 - 2] > 0)
+    // Hysteresis: the rate converter rings faintly around zero at the start.
+    let threshold = (pcm.max() ?? 0) / 4
+    var high = false
+    return stride(from: 0, to: pcm.count, by: 2).filter {
+      guard high ? pcm[$0] < -threshold : pcm[$0] > threshold else { return false }
+      high.toggle()
+      return true
     }.count
   }
   let low = try signChanges(clock: 4_000_000)
