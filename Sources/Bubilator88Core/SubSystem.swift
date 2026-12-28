@@ -307,10 +307,14 @@ package final class SubSystem {
       // Check for FDC interrupt → sub-CPU interrupt
       // CRITICAL: Only deliver when sub-CPU is HALTed — matches QUASI88's break_if_halt=TRUE.
       // The IM0 NOP interrupt just disables IFF without changing PC. If delivered while
-      // running, the interrupt is "consumed" invisibly, and by the time sub-CPU reaches
-      // EI+HALT again, interruptPending is already false → permanent stall.
+      // running, the interrupt is "consumed" invisibly, and the EI+HALT that was meant to
+      // wait for it waits for the next one instead.
+      //
+      // Accepting the interrupt does not clear it: the uPD765A's INT is a level that the
+      // FDC drops itself, once the host moves a data byte, reads the first result byte or
+      // issues Sense Interrupt Status. Makakara (摩訶迦羅) relies on this when it formats
+      // its player disk: it does EI+HALT twice on the same result-phase interrupt.
       if fdc.interruptPending && subCpu.iff1 && subCpu.halted {
-        fdc.interruptPending = false
         fdcInterruptDeliveredCount += 1
         let ackCycles = subCpu.interrupt(vector: 0x00, bus: subBus)
         executed += ackCycles
@@ -338,7 +342,6 @@ package final class SubSystem {
           executed += remaining
           // Re-check if FDC now has an interrupt
           if fdc.interruptPending && subCpu.iff1 {
-            fdc.interruptPending = false
             fdcInterruptDeliveredCount += 1
             let ackCycles = subCpu.interrupt(vector: 0x00, bus: subBus)
             executed += ackCycles

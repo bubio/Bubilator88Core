@@ -200,6 +200,51 @@ struct SubSystemTests {
     #expect(sub.subCpu.pc == 0x0004)
   }
 
+  /// Makakara (摩訶迦羅) formats its player disk like this: it feeds Write ID
+  /// one byte per interrupt, sees NDM drop on the result-phase interrupt, then
+  /// does another EI / HALT before reading the result. The uPD765A holds INT
+  /// until the first result byte is read, so that HALT must end at once.
+  @Test("FDC INT stays asserted until the result is read, not until it is accepted")
+  func fdcInterruptIsLevelTriggered() {
+    let sub = SubSystem()
+    let rom: [UInt8] = [
+      0x31, 0x00, 0x80,        // 0000 LD SP,8000H
+      0x21, 0x40, 0x00,        // 0003 LD HL,0040H   ; command and ID bytes
+      0x01, 0xFB, 0x06,        // 0006 LD BC,06FBH
+      0xED, 0xB3,              // 0009 OTIR          ; Write ID command
+      0xFB,                    // 000B EI
+      0x76,                    // 000C HALT
+      0xDB, 0xFA,              // 000D IN A,(FAH)
+      0xE6, 0x20,              // 000F AND 20H       ; NDM: still transferring?
+      0x28, 0x04,              // 0011 JR Z,0017H
+      0xED, 0xA3,              // 0013 OUTI
+      0x18, 0xF4,              // 0015 JR 000BH
+      0xFB,                    // 0017 EI
+      0x76,                    // 0018 HALT          ; the same INT again
+      0xF3,                    // 0019 DI
+      0x21, 0x00, 0x40,        // 001A LD HL,4000H
+      0x01, 0xFB, 0x07,        // 001D LD BC,07FBH
+      0xED, 0xB2,              // 0020 INIR          ; seven result bytes
+      0xFB,                    // 0022 EI
+      0x76,                    // 0023 HALT          ; INT is gone: stays here
+      0x00                     // 0024 NOP
+    ]
+    var image = rom + [UInt8](repeating: 0, count: 0x40 - rom.count)
+    image += [0x4D, 0x00, 0x01, 0x02, 0x36, 0xE5]  // Write ID: N=1, SC=2
+    image += [0, 0, 1, 1, 0, 0, 2, 1]              // C H R N for both sectors
+    sub.loadDiskROM(image)
+    sub.reset()
+    sub.mountDisk(drive: 0, disk: makeDiskWithSector())
+
+    for _ in 0..<100 { sub.runSubCPU(maxTStates: 1_000) }
+
+    #expect(sub.subCpu.halted)
+    #expect(sub.subCpu.pc == 0x0024 || sub.subCpu.pc == 0x0023)
+    #expect(sub.fdc.phase == .idle)
+    #expect(sub.fdc.interruptPending == false)
+    #expect(sub.drives[0]?.tracks[0].map(\.r) == [1, 2])
+  }
+
   // MARK: - ReadData (0x02) + SendResultStatus (0x06) + SendData (0x03)
 
   @Test func readDataSuccess() {

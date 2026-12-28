@@ -611,6 +611,14 @@ package final class Pc88Bus: Bus {
     mainRAM[0xE6C0] = 0x01  // port 0x30: 80-column, color mode
     mainRAM[0xE6C1] = 0x00  // port 0x40: all controls off
     mainRAM[0xE6C2] = 0x01  // port 0x31: 200LINE=1, MMODE=0, RMODE=0
+
+    // N88-BASIC's stack base (EB07-EB08), which the ROM leaves unset when it boots
+    // a disk. テニスフリーク stores a marker (88H) at FFFF, jumps to BASIC's Ok, and
+    // runs only when a RESET then finds the marker. The pattern above gives 0000
+    // here, so BASIC's first push lands on FFFF and wipes the marker every time;
+    // with FFFF, the other phase of the same DRAM stripes, it starts at FFFE.
+    mainRAM[0xEB07] = 0xFF
+    mainRAM[0xEB08] = 0xFF
   }
 
   /// Power-on pattern of the text RAM tail.
