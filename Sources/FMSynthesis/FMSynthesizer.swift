@@ -493,13 +493,19 @@ struct FMOp {
     // recording of the passage (6931.6 Hz measured).
     //
     // Real notes never reach the mask (2047 << 7 + 44 < 0x40000), so they are
-    // unaffected. Only the pre-multiply wrap is modeled; hardware also wraps
-    // the product to 20 bits, which cannot be reproduced here because multable
-    // folds the output sample rate into the multiplier.
+    // unaffected.
+    //
+    // Hardware also wraps the product to 20 bits. That needs no mask: pgCount
+    // counts 2^29 to a turn, so the excess is whole turns that drop out of the
+    // phase. It holds because ratio is exactly 1.0 at the PC-8801's clock.
+    let mul = Int(multable[Int(detune2)][Int(multiple)])
+    let shift = 2 + FM.ratioBits - FM.phaseBits
     let step = (Int(dp) + dtVal) & 0x3FFFF
-    pgDiff = UInt32(truncatingIfNeeded: step * Int(multable[Int(detune2)][Int(multiple)]))
-    pgDiff >>= UInt32(2 + FM.ratioBits - FM.phaseBits)
-    pgDiffLfo = pgDiff >> 11
+    pgDiff = UInt32(truncatingIfNeeded: step * mul) >> UInt32(shift)
+    // The LFO modulates the F-Number (YM2608 application manual §2-6), ahead of
+    // the detune and both wraps. Taking its depth from the wrapped step would
+    // put vibrato on the F-Number 0 chime above, which has none to modulate.
+    pgDiffLfo = UInt32(truncatingIfNeeded: Int(dp) * mul) >> UInt32(shift + 11)
 
     // EG
     keyScaleRate = bn >> (3 - ks)
