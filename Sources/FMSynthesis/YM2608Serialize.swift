@@ -236,6 +236,15 @@ extension YM2608 {
       fmSynth.setLFOFreq(registers[0x22])
     }
 
+    // Neither is stored: a pulse lasts one sample, so in CSM mode whatever is
+    // still keyed on is taken for one and released after the next sample.
+    applyCSMTotalLevelRouting()
+    csmPulseActive = registers[0x27] & 0xC0 == 0x80
+    ch3KeyMask = 0
+    if !csmPulseActive {
+      for i in 0..<4 where fmSynth.ch[2].op[i].keyOn { ch3KeyMask |= 1 << i }
+    }
+
     refreshRateDependentSteps()
 
     // Appended fields. Saves from before the two-stage read pipeline lack the

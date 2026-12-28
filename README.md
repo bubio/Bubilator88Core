@@ -151,6 +151,7 @@ swift test
 - **参考エミュレーター**: [QUASI88](https://www.eonet.ne.jp/~showtime/quasi88/) by S.Fukunaga
 - **参考エミュレーター**: [common source code project](https://takeda-toshiya.my.coocan.jp/common/index.html) by Takeda Toshiya (BubiC-8801MA)
 - **参考エミュレーター**: [X88000](https://quagma.sakura.ne.jp/manuke/x88000.html) by Manuke
+- **参考エミュレーター**: [YM2608-LLE](https://github.com/nukeykt/YM2608-LLE) by nukeykt
 - **技術資料**: [PC-8801についてのページ](http://www.maroon.dti.ne.jp/youkan/pc88/) by youkan
 - **技術資料**: [PC-8801 VRAM情報](http://mydocuments.g2.xrea.com/html/p8/vraminfo.html)
 - **AI コーディング**: [Claude Code](https://claude.ai/code) (Anthropic)
