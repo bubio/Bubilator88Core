@@ -469,7 +469,6 @@ struct YM2608Tests {
     // Set ch1 op1 TL = 10 (register 0x40)
     ym.writeAddr(0x40)
     ym.writeData(10)
-    #expect(ym.fmSynth.ch[0].op[0].tlLatch == 10)
 
     // Set ch1 op1 MUL = 5, DT = 3 (register 0x30)
     ym.writeAddr(0x30)
@@ -543,7 +542,6 @@ struct YM2608Tests {
     // Set ch4 op1 TL via ext register (0x40 in ext bank = ch4)
     ym.writeExtAddr(0x40)
     ym.writeExtData(20)
-    #expect(ym.fmSynth.ch[3].op[0].tlLatch == 20)
   }
 
   @Test("FM reg29 gates channels 4-6 output")
@@ -668,77 +666,30 @@ struct YM2608Tests {
     #expect(ym.fmSynth.ch[2].op[3].dp == dp((4 << 3) | 0x01, 0x80))
   }
 
-  @Test("FM CSM latches TL until Timer A retrigger")
-  func fmCSMTLLatch() {
-    let ym = YM2608()
-    ym.reset()
-
-    ym.writeAddr(0x42)
-    ym.writeData(0x10)
-    #expect(ym.fmSynth.ch[2].op[0].tl == 0x10)
-    #expect(ym.fmSynth.ch[2].op[0].tlLatch == 0x10)
-
-    ym.writeAddr(0x28)
-    ym.writeData(0xF2)
-    #expect(ym.fmSynth.ch[2].op[0].keyOn == true)
-
-    ym.writeAddr(0x24)
-    ym.writeData(0xFF)
-    ym.writeAddr(0x25)
-    ym.writeData(0x03)
-    ym.writeAddr(0x27)
-    ym.writeData(0x80)
-
-    ym.writeAddr(0x42)
-    ym.writeData(0x20)
-    #expect(ym.fmSynth.ch[2].op[0].tl == 0x10)
-    #expect(ym.fmSynth.ch[2].op[0].tlLatch == 0x20)
-
-    ym.writeAddr(0x27)
-    ym.writeData(0x81)
-    ym.tick(tStates: 144)
-
-    #expect(ym.timerAOverflow == false)
-    #expect(ym.fmSynth.ch[2].op[0].keyOn == true)
-    #expect(ym.fmSynth.ch[2].op[0].tl == 0x20)
-  }
-
   @Test("FM CSM timer restart reloads Timer A phase")
   func fmCSMTimerRestartReloadsPhase() {
     let ym = YM2608()
     ym.reset()
 
-    ym.writeAddr(0x42)
-    ym.writeData(0x10)
-    ym.writeAddr(0x28)
-    ym.writeData(0xF2)
+    // Timer A at 2 samples, channel 3 releasing fast enough to see a new pulse.
+    for (addr, value) in [(0x52, 0x1F), (0x42, 0x10), (0x82, 0x0F), (0x24, 0xFF), (0x25, 0x02),
+                          (0x27, 0x81)] as [(UInt8, UInt8)] {
+      ym.writeAddr(addr)
+      ym.writeData(value)
+    }
+    #expect(ym.csmPulseActive)  // the load itself pulses
 
-    ym.writeAddr(0x24)
-    ym.writeData(0xFF)
-    ym.writeAddr(0x25)
-    ym.writeData(0x03)
-    ym.writeAddr(0x27)
-    ym.writeData(0x81)
-
-    ym.tick(tStates: 100)
-    #expect(ym.fmSynth.ch[2].op[0].tl == 0x10)
-
+    ym.tick(tStates: 200)
+    #expect(!ym.csmPulseActive)
     ym.writeAddr(0x27)
     ym.writeData(0x80)
-
-    ym.writeAddr(0x42)
-    ym.writeData(0x20)
-    #expect(ym.fmSynth.ch[2].op[0].tl == 0x10)
-    #expect(ym.fmSynth.ch[2].op[0].tlLatch == 0x20)
-
     ym.writeAddr(0x27)
     ym.writeData(0x81)
-    ym.tick(tStates: 100)
-    #expect(ym.fmSynth.ch[2].op[0].tl == 0x10)
-
-    ym.tick(tStates: 44)
-    #expect(ym.timerAOverflow == false)
-    #expect(ym.fmSynth.ch[2].op[0].tl == 0x20)
+    #expect(ym.timerACounter == 0)
+    ym.tick(tStates: 200)
+    #expect(!ym.csmPulseActive)
+    ym.tick(tStates: 88)
+    #expect(ym.timerACounter == 0)
   }
 
   @Test("FM CSM stops retriggering after mode clear")
@@ -746,36 +697,19 @@ struct YM2608Tests {
     let ym = YM2608()
     ym.reset()
 
-    ym.writeAddr(0x42)
-    ym.writeData(0x10)
-    ym.writeAddr(0x28)
-    ym.writeData(0xF2)
-
-    ym.writeAddr(0x24)
-    ym.writeData(0xFF)
-    ym.writeAddr(0x25)
-    ym.writeData(0x03)
-    ym.writeAddr(0x27)
-    ym.writeData(0x80)
-
-    ym.writeAddr(0x42)
-    ym.writeData(0x20)
-    ym.writeAddr(0x27)
-    ym.writeData(0x81)
-    ym.tick(tStates: 144)
-    #expect(ym.fmSynth.ch[2].op[0].tl == 0x20)
-
-    ym.writeAddr(0x42)
-    ym.writeData(0x30)
-    #expect(ym.fmSynth.ch[2].op[0].tl == 0x20)
-    #expect(ym.fmSynth.ch[2].op[0].tlLatch == 0x30)
+    for (addr, value) in [(0x52, 0x1F), (0x42, 0x10), (0x82, 0x0F), (0x24, 0xFF), (0x25, 0x03),
+                          (0x27, 0x81)] as [(UInt8, UInt8)] {
+      ym.writeAddr(addr)
+      ym.writeData(value)
+    }
+    ym.tick(tStates: 144 * 4)
 
     ym.writeAddr(0x27)
     ym.writeData(0x01)
     ym.tick(tStates: 144)
-
-    #expect(ym.fmSynth.ch[2].op[0].tl == 0x20)
-    #expect(ym.fmSynth.ch[2].op[0].tlLatch == 0x30)
+    #expect(!ym.csmPulseActive)
+    ym.tick(tStates: 144 * 400)
+    #expect(ym.fmSynth.ch[2].op[0].egPhase == .off)
   }
 
   // Mode bits 7-6 of reg 0x27: 10 is CSM, 01 and 11 are channel 3 special
@@ -797,11 +731,11 @@ struct YM2608Tests {
     ym.writeAddr(0x27)
     ym.writeData(0xC0)
 
-    // Not CSM: TL writes take effect immediately instead of latching.
+    // Not CSM: TL stays at the output stage.
     ym.writeAddr(0x42)
     ym.writeData(0x20)
     #expect(ym.fmSynth.ch[2].op[0].tl == 0x20)
-    #expect(ym.fmSynth.ch[2].op[0].tlLatch == 0x20)
+    #expect(!ym.fmSynth.ch[2].op[0].tlInEnvelope)
 
     // Timer A overflow must not retrigger channel 3: an operator keyed off
     // by software stays in release.
@@ -841,25 +775,6 @@ struct YM2608Tests {
 
     #expect(ym.fmSynth.ch[2].op[2].dp == dp((2 << 3) | 0x01, 0x20))
     #expect(ym.fmSynth.ch[2].op[3].dp == dp((4 << 3) | 0x01, 0x80))
-  }
-
-  @Test("FM SSG-EG register write follows fmgen phase mapping")
-  func fmSSGEGRegisterWrite() {
-    let ym = YM2608()
-    ym.reset()
-
-    ym.fmSynth.ch[0].op[0].egPhase = .decay
-
-    ym.writeAddr(0x90)
-    ym.writeData(0x0D)
-
-    #expect(ym.fmSynth.ch[0].op[0].ssgType == 0x0D)
-    #expect(ym.fmSynth.ch[0].op[0].ssgPhase == 1)
-
-    ym.writeAddr(0x90)
-    ym.writeData(0x00)
-
-    #expect(ym.fmSynth.ch[0].op[0].ssgType == 0)
   }
 
   @Test("FM LFO uses fmgen OPNA phase tables")
@@ -1500,60 +1415,6 @@ struct YM2608Tests {
     #expect(FMOp.logToLin(-1) == FMOp.logToLin(1))
   }
 
-  @Test("SSG-EG inverted envelope cannot underflow log table")
-  func ssgEGInvertedEnvelopeCalcDoesNotCrash() {
-    var op = FMOp()
-    op.ar = 63
-    op.dr = 0
-    op.sr = 0
-    op.sl = 0
-    op.rr = 0
-    op.tl = 0
-    op.tlLatch = 0
-    op.ks = 0
-    op.ssgType = 0x0C
-    op.ssgOffset = 0
-    op.ssgVector = -1
-    op.egLevel = FM.ssgEGLimit
-    op.egPhase = .sustain
-    op.egUpdate()
-
-    #expect(op.egOut < 0)
-    _ = op.calc(0, ratio: 161)
-  }
-
-  // fmgen's EGCalc calls EGUpdate after every step in SSG-EG mode as well, so
-  // the attenuation follows the envelope continuously rather than only when
-  // the phase changes.
-  @Test("SSG-EG envelope output tracks every EG step")
-  func ssgEGOutputTracksEveryStep() {
-    for ssgType: UInt32 in [0x08, 0x0A, 0x0C, 0x0E] {
-      var op = FMOp()
-      op.ar = 62  // instant attack, as SSG-EG patches normally use
-      op.dr = 40
-      op.sr = 40
-      op.sl = 16
-      op.rr = 30
-      op.tl = 0
-      op.tlLatch = 0
-      op.ssgType = ssgType
-      op.ssgPhase = -1
-      op.shiftPhase(.attack, ratio: 161)
-      op.egUpdate()
-
-      var distinctOutputs = Set<Int>()
-      for _ in 0..<200 {
-        op.egCalc(ratio: 161)
-        let expected = min(op.tlOut + op.egLevel * op.ssgVector + op.ssgOffset,
-                           FM.egMaxLevel) << 3
-        #expect(op.egOut == expected, "type \(ssgType)")
-        distinctOutputs.insert(op.egOut)
-      }
-      // The envelope moves through many levels, not just phase endpoints.
-      #expect(distinctOutputs.count > 20, "type \(ssgType)")
-    }
-  }
-
   @Test("Phase accumulator wraps correctly at 32-bit boundary")
   func phaseAccumulatorWraparound() {
     var op = FMOp()
@@ -1592,7 +1453,6 @@ struct YM2608Tests {
     op.sl = 0
     op.rr = 0
     op.tl = 0
-    op.tlLatch = 0
     op.ks = 0
     op.paramChanged = true
 
@@ -1619,7 +1479,6 @@ struct YM2608Tests {
     op.sl = 0
     op.rr = 8  // Moderate release
     op.tl = 0
-    op.tlLatch = 0
     op.ks = 0
     op.paramChanged = true
 
@@ -1654,7 +1513,6 @@ struct YM2608Tests {
     op.multiple = 15      // MUL=15 (max)
     op.ks = 3
     op.tl = 0
-    op.tlLatch = 0
     op.paramChanged = true
 
     let synth = FMSynthesizer()
@@ -1671,7 +1529,6 @@ struct YM2608Tests {
     // Set up a maximum-volume sine tone
     ch.op[0].ar = 31
     ch.op[0].tl = 0
-    ch.op[0].tlLatch = 0
     ch.op[0].paramChanged = true
     ch.algo = 7  // All carriers
     ch.fb = FM.noFeedback
@@ -1829,7 +1686,7 @@ struct YM2608Tests {
       op.detune2 = 3        // DT2=3 (max)
       op.multiple = 15      // MUL=15 (max)
       op.ks = 0
-      op.tl = 0; op.tlLatch = 0
+      op.tl = 0
       op.paramChanged = true
       op.prepare(ratio: synth.ratio, multable: synth.multable)
       return op

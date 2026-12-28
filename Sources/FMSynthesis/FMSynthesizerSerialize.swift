@@ -33,13 +33,14 @@ extension FMSynthesizer {
     appendInt64(&buf, Int64(op.egRate))
     appendInt64(&buf, Int64(op.egCurveCount))
     buf.append(UInt8(op.egPhase.rawValue))
-    appendInt64(&buf, Int64(op.ssgOffset))
-    appendInt64(&buf, Int64(op.ssgVector))
-    appendInt64(&buf, Int64(op.ssgPhase))
+    // The offset, sign and step of the table-driven SSG-EG this replaced.
+    appendInt64(&buf, op.ssgInverted ? Int64(FM.ssgEGLimit) : 0)
+    appendInt64(&buf, op.ssgInverted ? -1 : 1)
+    appendInt64(&buf, 0)
     appendUInt32(&buf, op.ssgType)
     appendUInt32(&buf, op.keyScaleRate)
     appendUInt32(&buf, op.tl)
-    appendUInt32(&buf, op.tlLatch)
+    appendUInt32(&buf, op.tl)  // was the CSM latch
     appendUInt32(&buf, op.ks)
     appendUInt32(&buf, op.ar)
     appendUInt32(&buf, op.dr)
@@ -75,13 +76,13 @@ extension FMSynthesizer {
     op.egCurveCount = Int(readI64(data, at: &pos))
     let egRaw = data[pos]; pos += 1
     op.egPhase = FMOp.EGPhase(rawValue: Int(egRaw)) ?? .off
-    op.ssgOffset = Int(readI64(data, at: &pos))
-    op.ssgVector = Int(readI64(data, at: &pos))
-    op.ssgPhase = Int(readI64(data, at: &pos))
+    _ = readI64(data, at: &pos)
+    op.ssgInverted = readI64(data, at: &pos) < 0
+    _ = readI64(data, at: &pos)
     op.ssgType = readU32(data, at: &pos)
     op.keyScaleRate = readU32(data, at: &pos)
-    op.tl = readU32(data, at: &pos)
-    op.tlLatch = readU32(data, at: &pos)
+    _ = readU32(data, at: &pos)
+    op.tl = readU32(data, at: &pos)  // the last value written, also in old CSM states
     op.ks = readU32(data, at: &pos)
     op.ar = readU32(data, at: &pos)
     op.dr = readU32(data, at: &pos)

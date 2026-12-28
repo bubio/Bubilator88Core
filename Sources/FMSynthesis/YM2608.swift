@@ -80,6 +80,11 @@ package final class YM2608 {
   /// Timer A running
   package var timerAEnabled: Bool = false
 
+  /// CSM has keyed channel 3 on and the sample that ends the pulse is due.
+  var csmPulseActive = false
+  /// Channel 3 operators keyed on through reg 0x28 (bit 0 = operator 1).
+  var ch3KeyMask: UInt8 = 0
+
   /// Timer B running
   package var timerBEnabled: Bool = false
 
@@ -633,6 +638,8 @@ package final class YM2608 {
     timerACounter = 0
     timerBCounter = 0
     timerAEnabled = false
+    csmPulseActive = false
+    ch3KeyMask = 0
     timerBEnabled = false
     timerAOverflow = false
     timerBOverflow = false
@@ -770,7 +777,7 @@ package final class YM2608 {
       let period = (1024 - Int(timerAValue)) * timerATStatesPerTick
       if period > 0 && timerACounter >= period {
         if csmModeEnabled {
-          triggerCSMKeyControl()
+          startCSMPulse()
         }
         if timerAIRQEnable {
           timerAOverflow = true
@@ -1072,6 +1079,7 @@ package final class YM2608 {
   /// Generate one FM sample from all 6 channels via FMSynthesizer.
   private func generateFMSamples() {
     let (l, r) = fmSynth.generateSample()
+    if csmPulseActive { endCSMPulse() }
     // Immersive takes priority over pseudo-stereo: the chorus would leak
     // into the spatial FM buffer (fmOutputL/R feeds fmSpatialBuffer below),
     // and the two modes are mutually exclusive by design.
@@ -1763,6 +1771,11 @@ package final class YM2608 {
       }
       updateIRQLine()
       applyChannel3FrequencyRouting()
+      applyCSMTotalLevelRouting()
+      // Starting Timer A loads it, which pulses the keys like an overflow.
+      if csmModeEnabled && timerAEnabled && !timerAWasEnabled {
+        startCSMPulse()
+      }
     default:
       break
     }
@@ -1797,6 +1810,7 @@ package final class YM2608 {
     guard let ch = Self.keyOnChannelMap[Int(chBits)] else { return }
     let ratio = fmSynth.ratio
     let opBits = (value >> 4) & 0x0F
+    if ch == 2 { ch3KeyMask = opBits }
     for i in 0..<4 {
       if (opBits >> i) & 1 != 0 {
         fmSynth.ch[ch].op[i].doKeyOn(ratio: ratio)
@@ -1975,7 +1989,7 @@ package final class YM2608 {
         fmSynth.ch[chIdx].op[op].multiple = UInt32(value & 0x0F)
         fmSynth.ch[chIdx].op[op].paramChanged = true
       case 1:  // 0x40-0x4F: TL
-        fmSynth.ch[chIdx].op[op].setTL(UInt32(value & 0x7F), csm: csmModeEnabled && chIdx == 2)
+        fmSynth.ch[chIdx].op[op].setTL(UInt32(value & 0x7F))
       case 2:  // 0x50-0x5F: KS/AR
         fmSynth.ch[chIdx].op[op].ks = UInt32((value >> 6) & 0x03)
         fmSynth.ch[chIdx].op[op].ar = UInt32(value & 0x1F) * 2
@@ -2083,13 +2097,31 @@ package final class YM2608 {
     (registers[0x27] & 0xC0) == 0x80
   }
 
-  private func triggerCSMKeyControl() {
+  /// Key channel 3 on for one sample. TL goes into the envelope as its starting
+  /// level, so a TL written during the pulse waits for the next one.
+  private func startCSMPulse() {
     let ratio = fmSynth.ratio
     for i in 0..<4 {
-      fmSynth.ch[2].op[i].doKeyOff(ratio: ratio)
-    }
-    for i in 0..<4 {
       fmSynth.ch[2].op[i].doKeyOn(ratio: ratio)
+      fmSynth.ch[2].op[i].egLevel |= Int(fmSynth.ch[2].op[i].tl) * 8
+      fmSynth.ch[2].op[i].egUpdate()
+    }
+    csmPulseActive = true
+  }
+
+  /// End the pulse. A key held through reg 0x28 stays on.
+  private func endCSMPulse() {
+    csmPulseActive = false
+    for i in 0..<4 where ch3KeyMask & (1 << i) == 0 {
+      fmSynth.ch[2].op[i].doKeyOff(ratio: fmSynth.ratio)
+    }
+  }
+
+  func applyCSMTotalLevelRouting() {
+    let enabled = csmModeEnabled
+    for i in 0..<4 where fmSynth.ch[2].op[i].tlInEnvelope != enabled {
+      fmSynth.ch[2].op[i].tlInEnvelope = enabled
+      fmSynth.ch[2].op[i].paramChanged = true
     }
   }
 

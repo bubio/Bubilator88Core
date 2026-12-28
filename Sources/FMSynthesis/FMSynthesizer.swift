@@ -37,15 +37,8 @@ enum FM {
   static let noFeedback: UInt8 = 31
 
   // EG level thresholds for SSG-EG and normal envelope
-  static let ssgEGLimit = 0x200       // SSG-EG sustain/decay ceiling
+  static let ssgEGLimit = 0x200       // SSG-EG ramp end
   static let normalEGLimit = 0x400    // Normal EG off threshold
-  static let ssgEGStep = 0x200        // SSG-EG offset unit
-
-  // SSG-EG attack rate thresholds (fmgen: type 8/12 use 56, others 60)
-  static let ssgARThresholdAlt = 56   // SSG-EG types 8, 12
-  static let ssgARThresholdDefault = 60
-  static let ssgTypeAlt1: UInt32 = 8
-  static let ssgTypeAlt2: UInt32 = 12
 
   // Fixed-point scale for PM/TL tables (16-bit fraction)
   static let fixedPointScale = 65536.0
@@ -207,34 +200,6 @@ private let decayCounterTable: [Int] = [
 /// Feedback shift table: fb register value → shift amount
 let feedbackShiftTable: [UInt8] = [31, 7, 6, 5, 4, 3, 2, 1]
 
-/// SSG-EG table [8][2][3][2] — [type&7][arHigh][phase][offset/vector]
-private let ssgEnvelopeTable: [Int8] = [
-  // type 0 (08)
-  1, 1,  1, 1,  1, 1,     // ar < threshold
-  0, 1,  1, 1,  1, 1,     // ar >= 56
-  // type 1 (09)
-  0, 1,  2, 0,  2, 0,
-  0, 1,  2, 0,  2, 0,
-  // type 2 (10)
-  1,-1,  0, 1,  1,-1,
-  0, 1,  1,-1,  0, 1,     // ar >= 60
-  // type 3 (11)
-  1,-1,  0, 0,  0, 0,
-  0, 1,  0, 0,  0, 0,     // ar >= 60
-  // type 4 (12)
-  2,-1,  2,-1,  2,-1,
-  1,-1,  2,-1,  2,-1,     // ar >= 56
-  // type 5 (13)
-  1,-1,  0, 0,  0, 0,
-  1,-1,  0, 0,  0, 0,
-  // type 6 (14)
-  0, 1,  1,-1,  0, 1,
-  1,-1,  0, 1,  1,-1,     // ar >= 60
-  // type 7 (15)
-  0, 1,  2, 0,  2, 0,
-  1,-1,  2, 0,  2, 0,     // ar >= 60
-]
-
 /// DT2 level multiplier
 private let dt2Multiplier: [Float] = [1.0, 1.414, 1.581, 1.732]
 
@@ -273,16 +238,17 @@ struct FMOp {
   var egCurveCount: Int = 0
   var egPhase: EGPhase = .off
 
-  // SSG-EG
-  var ssgOffset: Int = 0
-  var ssgVector: Int = 1
-  var ssgPhase: Int = -1
+  // SSG-EG: 0 when off, otherwise the register value 8-15
   var ssgType: UInt32 = 0
+  /// The ramp is heard upside down: attenuation is 0x200 - egLevel.
+  var ssgInverted: Bool = false
 
   // Key scale & TL
   var keyScaleRate: UInt32 = 0
   var tl: UInt32 = 0
-  var tlLatch: UInt32 = 0
+  /// Channel 3 in CSM mode: the key-on pulse loads TL into the envelope, and
+  /// the output stage does not add it.
+  var tlInEnvelope: Bool = false
   var ks: UInt32 = 0
 
   // Rates
@@ -328,12 +294,21 @@ struct FMOp {
     egCountDiff = decayCounterTable[rate / 4] * Int(ratio)
   }
 
+  /// The envelope as heard, before TL.
+  private var egAttenuation: Int {
+    ssgInverted ? (FM.ssgEGLimit - egLevel) & FM.egMaxLevel : egLevel
+  }
+
+  private var egDecayLimit: Int {
+    ssgType != 0 ? min(Int(sl) * 8, FM.ssgEGLimit) : Int(sl) * 8
+  }
+
+  private var egOffLimit: Int {
+    ssgType != 0 ? FM.ssgEGLimit : FM.normalEGLimit
+  }
+
   mutating func egUpdate() {
-    if ssgType == 0 {
-      egOut = min(tlOut + egLevel, FM.egMaxLevel) << 3
-    } else {
-      egOut = min(tlOut + egLevel * ssgVector + ssgOffset, FM.egMaxLevel) << 3
-    }
+    egOut = min(tlOut + egAttenuation, FM.egMaxLevel) << 3
   }
 
   mutating func egCalc(ratio: UInt32) {
@@ -349,52 +324,60 @@ struct FMOp {
       }
       egUpdate()
     } else {
+      let step = Int(decayRateTable[egRate][egCurveCount & 7])
       if ssgType == 0 {
-        egLevel += Int(decayRateTable[egRate][egCurveCount & 7])
-        if egLevel >= egLevelOnNextPhase {
+        egLevel += step
+      } else if egLevel < FM.ssgEGLimit {
+        egLevel += 4 * step
+      }
+      if egLevel >= egLevelOnNextPhase {
+        // With SSG-EG a sustain that reaches the end is left to ssgRampEnd().
+        if ssgType == 0 || egPhase != .sustain {
           shiftPhase(EGPhase(rawValue: egPhase.rawValue + 1) ?? .off, ratio: ratio)
         }
-        egUpdate()
-      } else {
-        egLevel += 4 * Int(decayRateTable[egRate][egCurveCount & 7])
-        if egLevel >= egLevelOnNextPhase {
-          switch egPhase {
-          case .decay:   shiftPhase(.sustain, ratio: ratio)
-          case .sustain: shiftPhase(.attack, ratio: ratio)
-          case .release: shiftPhase(.off, ratio: ratio)
-          default: break
-          }
-        }
-        egUpdate()
       }
+      egUpdate()
     }
     egCurveCount += 1
   }
 
   @inline(__always)
   mutating func egStep(ratio: UInt32) {
+    if ssgType != 0 && egLevel >= FM.ssgEGLimit && keyOn {
+      ssgRampEnd(ratio: ratio)
+    }
     egCount -= egCountDiff
     if egCount <= 0 {
       egCalc(ratio: ratio)
     }
   }
 
+  /// The SSG-EG ramp has reached 0x200 with the key on. Runs every sample while
+  /// it stays there, which a slow attack does until it has come back down.
+  mutating func ssgRampEnd(ratio: UInt32) {
+    let hold = ssgType & 1 != 0
+    let alternate = ssgType & 2 != 0
+    if hold {
+      ssgInverted = (ssgType & 4 != 0) != alternate
+      if egPhase != .attack {
+        egLevel = ssgInverted ? FM.ssgEGLimit : FM.egMaxLevel
+      }
+    } else {
+      if alternate {
+        ssgInverted.toggle()
+      } else {
+        pgCount = 0
+      }
+      if egPhase != .attack {
+        shiftPhase(.attack, ratio: ratio)
+      }
+    }
+    egUpdate()
+  }
+
   mutating func shiftPhase(_ nextPhase: EGPhase, ratio: UInt32) {
     switch nextPhase {
     case .attack:
-      if tl != tlLatch {
-        tl = tlLatch
-        paramChanged = true
-      }
-      if ssgType != 0 {
-        ssgPhase += 1
-        if ssgPhase > 2 { ssgPhase = 1 }
-        let m = ar >= ((ssgType == FM.ssgTypeAlt1 || ssgType == FM.ssgTypeAlt2) ? UInt32(FM.ssgARThresholdAlt) : UInt32(FM.ssgARThresholdDefault)) ? 1 : 0
-        let phase = max(0, min(ssgPhase, 2))
-        let idx = (Int(ssgType & 7) * 12) + (m * 6) + (phase * 2)
-        ssgOffset = Int(ssgEnvelopeTable[idx]) * FM.ssgEGStep
-        ssgVector = Int(ssgEnvelopeTable[idx + 1])
-      }
       if (ar + keyScaleRate) < 62 {
         setEGRate(ar != 0 ? min(63, Int(ar + keyScaleRate)) : 0, ratio: ratio)
         egPhase = .attack
@@ -404,25 +387,23 @@ struct FMOp {
     case .decay:
       if sl != 0 {
         egLevel = 0
-        egLevelOnNextPhase = ssgType != 0 ? min(Int(sl) * 8, FM.ssgEGLimit) : Int(sl) * 8
+        egLevelOnNextPhase = egDecayLimit
         setEGRate(dr != 0 ? min(63, Int(dr + keyScaleRate)) : 0, ratio: ratio)
         egPhase = .decay
         return
       }
       fallthrough
     case .sustain:
-      egLevel = Int(sl) * 8
-      egLevelOnNextPhase = ssgType != 0 ? FM.ssgEGLimit : FM.normalEGLimit
+      egLevel = egDecayLimit
+      egLevelOnNextPhase = egOffLimit
       setEGRate(sr != 0 ? min(63, Int(sr + keyScaleRate)) : 0, ratio: ratio)
       egPhase = .sustain
     case .release:
-      if ssgType != 0 {
-        egLevel = egLevel * ssgVector + ssgOffset
-        ssgVector = 1
-        ssgOffset = 0
-      }
+      // Release from the level being heard.
+      egLevel = egAttenuation
+      ssgInverted = false
       if egPhase == .attack || egLevel < FM.egBottom {
-        egLevelOnNextPhase = FM.normalEGLimit
+        egLevelOnNextPhase = egOffLimit
         setEGRate(min(63, Int(rr + keyScaleRate)), ratio: ratio)
         egPhase = .release
         return
@@ -443,28 +424,20 @@ struct FMOp {
     paramChanged = true
   }
 
-  mutating func setTL(_ value: UInt32, csm: Bool) {
-    if !csm {
-      tl = value
-      paramChanged = true
-    }
-    tlLatch = value
+  mutating func setTL(_ value: UInt32) {
+    tl = value
+    paramChanged = true
   }
 
   mutating func setSSGEC(_ value: UInt8) {
-    if value & 0x08 != 0 {
-      ssgType = UInt32(value & 0x0F)
-      switch egPhase {
-      case .attack:
-        ssgPhase = 0
-      case .decay:
-        ssgPhase = 1
-      default:
-        ssgPhase = 2
-      }
-    } else {
-      ssgType = 0
+    let newType = value & 0x08 != 0 ? UInt32(value & 0x0F) : 0
+    // ATT flips the ramp at once; the turns ALT has made so far stay.
+    if newType == 0 || !keyOn {
+      ssgInverted = false
+    } else if (ssgType ^ newType) & 4 != 0 {
+      ssgInverted.toggle()
     }
+    ssgType = newType
     paramChanged = true
   }
 
@@ -509,30 +482,22 @@ struct FMOp {
 
     // EG
     keyScaleRate = bn >> (3 - ks)
-    tlOut = Int(tl) * 8
+    tlOut = tlInEnvelope ? 0 : Int(tl) * 8
 
     switch egPhase {
     case .attack:
       setEGRate(ar != 0 ? min(63, Int(ar + keyScaleRate)) : 0, ratio: ratio)
     case .decay:
       setEGRate(dr != 0 ? min(63, Int(dr + keyScaleRate)) : 0, ratio: ratio)
-      egLevelOnNextPhase = Int(sl) * 8
+      egLevelOnNextPhase = egDecayLimit
     case .sustain:
       setEGRate(sr != 0 ? min(63, Int(sr + keyScaleRate)) : 0, ratio: ratio)
+      egLevelOnNextPhase = egOffLimit
     case .release:
       setEGRate(min(63, Int(rr + keyScaleRate)), ratio: ratio)
+      egLevelOnNextPhase = egOffLimit
     default:
       break
-    }
-
-    // SSG-EG
-    if ssgType != 0 && egPhase != .release {
-      let m = ar >= ((ssgType == FM.ssgTypeAlt1 || ssgType == FM.ssgTypeAlt2) ? UInt32(FM.ssgARThresholdAlt) : UInt32(FM.ssgARThresholdDefault)) ? 1 : 0
-      if ssgPhase == -1 { ssgPhase = 0 }
-      let phase = max(0, min(ssgPhase, 2))
-      let idx = (Int(ssgType & 7) * 12) + (m * 6) + (phase * 2)
-      ssgOffset = Int(ssgEnvelopeTable[idx]) * FM.ssgEGStep
-      ssgVector = Int(ssgEnvelopeTable[idx + 1])
     }
 
     // LFO AM index
@@ -610,7 +575,7 @@ struct FMOp {
     guard !keyOn else { return }
     keyOn = true
     if egPhase == .off || egPhase == .release {
-      ssgPhase = -1
+      ssgInverted = ssgType & 4 != 0
       shiftPhase(.attack, ratio: ratio)
       egUpdate()
       out = 0; out2 = 0
@@ -630,8 +595,8 @@ struct FMOp {
     egLevel = FM.egBottom; egLevelOnNextPhase = FM.egBottom
     egCount = 0; egCountDiff = 0; egOut = 0; tlOut = 0
     egRate = 0; egCurveCount = 0; egPhase = .off
-    ssgOffset = 0; ssgVector = 1; ssgPhase = 0; ssgType = 0
-    keyScaleRate = 0; tl = 127; tlLatch = 127; ks = 0
+    ssgType = 0; ssgInverted = false
+    keyScaleRate = 0; tl = 127; tlInEnvelope = false; ks = 0
     ar = 0; dr = 0; sr = 0; sl = 0; rr = 0
     out = 0; out2 = 0; keyOn = false
     amon = false; ms = 0; amsIndex = 0; paramChanged = true
