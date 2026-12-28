@@ -75,6 +75,59 @@ struct CApiTests {
     }
   }
 
+  /// A main ROM that keys on a loud FM channel with all three SSG channels,
+  /// then loops for ever.
+  private func loudROM() -> [UInt8] {
+    let writes: [(UInt8, UInt8)] = [
+      (0x29, 0x80), (0xB0, 0x07), (0xB4, 0xC0),
+      (0x07, 0x38), (0x00, 100), (0x08, 0x0F), (0x09, 0x0F), (0x0A, 0x0F),
+    ] + [UInt8(0), 4, 8, 12].flatMap { slot -> [(UInt8, UInt8)] in
+      [(0x30 + slot, 1), (0x40 + slot, 0), (0x50 + slot, 0x1F), (0x60 + slot, 0),
+       (0x70 + slot, 0), (0x80 + slot, 0xFF)]
+    } + [(0xA4, 0x24), (0xA0, 0x0E), (0x28, 0xF0)]
+    let program: [UInt8] = [
+      0xF3,                       // DI
+      0x21, 0x12, 0x00,           // LD HL,table
+      0x06, UInt8(writes.count),  // LD B,count
+      0x7E, 0xD3, 0x44, 0x23,     // loop: LD A,(HL) / OUT (44h),A / INC HL
+      0x7E, 0xD3, 0x45, 0x23,     // LD A,(HL) / OUT (45h),A / INC HL
+      0x10, 0xF6,                 // DJNZ loop
+      0x18, 0xFE,                 // JR $
+    ]
+    let rom = program + writes.flatMap { [$0.0, $0.1] }
+    return rom + [UInt8](repeating: 0, count: 0x8000 - rom.count)
+  }
+
+  /// The largest magnitude `b88_drain_audio` hands out while `loudROM` plays.
+  private func loudPeak(unclamped: Int32?) -> Float {
+    var peak: Float = 0
+    withHandle { h in
+      let rom = loudROM()
+      b88_load_rom(h, 0, rom, Int32(rom.count))
+      if let unclamped { b88_set_unclamped_audio(h, unclamped) }
+      b88_reset(h, 0)  // the setting must survive it
+      var out = [Float](repeating: 0, count: 8192)
+      for _ in 0..<10 {
+        _ = b88_run_frame(h)
+        let pairs = Int(b88_drain_audio(h, &out, 4096))
+        peak = out.prefix(pairs * 2).reduce(peak) { max($0, abs($1)) }
+      }
+    }
+    return peak
+  }
+
+  @Test func unclampedAudioPassesFullScale() {
+    #expect(loudPeak(unclamped: 1) > 1.2)
+  }
+
+  @Test func audioIsClampedUnlessAskedOtherwise() {
+    for setting in [nil, 0] as [Int32?] {
+      let peak = loudPeak(unclamped: setting)
+      #expect(peak > 0.99 && peak <= 1)
+    }
+    b88_set_unclamped_audio(nil, 1)  // a null handle is ignored
+  }
+
   @Test func tapeMountAndEject() {
     withHandle { h in
       #expect(b88_is_tape_loaded(h) == 0)
