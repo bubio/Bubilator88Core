@@ -8,6 +8,37 @@ import Musl
 import ucrt
 #endif
 
+/// Kaiser-windowed sinc coefficients that interpolate a signal `fraction` of a
+/// sample past the one at index `taps / 2 - 1`. `cutoff` is in units of the
+/// signal's Nyquist frequency.
+func interpolationRow(taps: Int, fraction: Double, cutoff: Double, beta: Double) -> [Float] {
+  // Zeroth-order modified Bessel function, by its power series.
+  func bessel(_ x: Double) -> Double {
+    var sum = 1.0
+    var term = 1.0
+    var k = 1.0
+    while term > sum * 1e-12 {
+      term *= (x / (2 * k)) * (x / (2 * k))
+      sum += term
+      k += 1
+    }
+    return sum
+  }
+
+  let half = Double(taps / 2)
+  var row = [Double](repeating: 0, count: taps)
+  for i in 0..<taps {
+    let distance = Double(i) - (half - 1) - fraction
+    let x = Double.pi * cutoff * distance
+    let sinc = x == 0 ? 1 : sin(x) / x
+    let edge = distance / half
+    row[i] = sinc * bessel(beta * max(0, 1 - edge * edge).squareRoot())
+  }
+  // Unity gain at DC from every position, or a held level would ripple.
+  let sum = row.reduce(0, +)
+  return row.map { Float($0 / sum) }
+}
+
 /// Converts stereo signals from the chip's own sample rate
 /// (`YM2608.synthesisRate`) to the output rate (`YM2608.sampleRate`).
 ///
@@ -47,36 +78,12 @@ package struct SampleRateConverter {
 
   /// `positions` rows of `taps` coefficients, oldest input sample first.
   private static let coefficientTable: [Float] = {
-    // Zeroth-order modified Bessel function, by its power series.
-    func bessel(_ x: Double) -> Double {
-      var sum = 1.0
-      var term = 1.0
-      var k = 1.0
-      while term > sum * 1e-12 {
-        term *= (x / (2 * k)) * (x / (2 * k))
-        sum += term
-        k += 1
-      }
-      return sum
-    }
-
-    let half = Double(taps / 2)
     let cutoff = (passbandHz + stopbandHz) / Double(YM2608.synthesisRate)
     var table: [Float] = []
     table.reserveCapacity(positions * taps)
     for position in 0..<positions {
-      let fraction = Double(position) / Double(positions)
-      var row = [Double](repeating: 0, count: taps)
-      for i in 0..<taps {
-        let distance = Double(i) - (half - 1) - fraction
-        let x = Double.pi * cutoff * distance
-        let sinc = x == 0 ? 1 : sin(x) / x
-        let edge = distance / half
-        row[i] = sinc * bessel(kaiserBeta * max(0, 1 - edge * edge).squareRoot())
-      }
-      // Unity gain at DC from every position, or a held level would ripple.
-      let sum = row.reduce(0, +)
-      for value in row { table.append(Float(value / sum)) }
+      table += interpolationRow(taps: taps, fraction: Double(position) / Double(positions),
+                                cutoff: cutoff, beta: kaiserBeta)
     }
     return table
   }()

@@ -762,7 +762,8 @@ struct FMCh {
 // MARK: - Rhythm Channel
 
 struct RhythmChannel {
-  var sample: [Int16]?   // PCM data
+  /// PCM data, padded for `RhythmInterpolator`.
+  var sample: [Float]?
   var size: Int = 0       // sample count * 1024
   var pos: Int = 0        // current position (fixed-point × 1024)
   var step: Int = 0       // playback rate (fixed-point × 1024)
@@ -774,6 +775,45 @@ struct RhythmChannel {
   mutating func reset() {
     pos = size   // stopped
     pan = 0; level = 31; volumeL = 0; volumeR = 0
+  }
+}
+
+/// Interpolates rhythm samples, which are recordings at a rate of their own
+/// (44.1kHz in practice), at the positions the chip's rate falls on.
+private enum RhythmInterpolator {
+  /// Filter length in input samples. A multiple of the SIMD width.
+  static let taps = 32
+
+  /// One row of coefficients for every fractional position there is.
+  private static let coefficients: [Float] = (0..<FM.rhythmFixedPointScale).flatMap {
+    interpolationRow(taps: taps, fraction: Double($0) / Double(FM.rhythmFixedPointScale),
+                     cutoff: 1, beta: 7.857)
+  }
+
+  /// `data` with the silence around it that `value(of:at:)` relies on.
+  static func padded(_ data: [Int16]) -> [Float] {
+    // Build the table now rather than in the middle of the first drum hit.
+    _ = coefficients
+    return [Float](repeating: 0, count: taps / 2 - 1) + data.map(Float.init)
+      + [Float](repeating: 0, count: taps / 2)
+  }
+
+  /// The value at `position` (fixed-point × 1024) of a padded sample.
+  static func value(of sample: [Float], at position: Int) -> Int {
+    let start = position / FM.rhythmFixedPointScale
+    let row = position % FM.rhythmFixedPointScale * taps
+    // A damaged save state can hold any position.
+    guard position >= 0, start + taps <= sample.count else { return 0 }
+    return coefficients.withUnsafeBytes { c in
+      sample.withUnsafeBytes { s in
+        var sum = SIMD8<Float>()
+        for i in stride(from: 0, to: taps, by: 8) {
+          sum += c.loadUnaligned(fromByteOffset: (row + i) * 4, as: SIMD8<Float>.self)
+            * s.loadUnaligned(fromByteOffset: (start + i) * 4, as: SIMD8<Float>.self)
+        }
+        return Int(sum.sum().rounded())
+      }
+    }
   }
 }
 
@@ -987,12 +1027,9 @@ package final class FMSynthesizer {
       let maskL = (rhythm[i].pan & 2) != 0 ? ~0 : 0
       let maskR = (rhythm[i].pan & 1) != 0 ? ~0 : 0
 
-      let idx = rhythm[i].pos / FM.rhythmFixedPointScale
-      if idx < samples.count {
-        let s = Int(samples[idx])
-        outL &+= ((s * volL) >> 12) & maskL
-        outR &+= ((s * volR) >> 12) & maskR
-      }
+      let s = RhythmInterpolator.value(of: samples, at: rhythm[i].pos)
+      outL &+= ((s * volL) >> 12) & maskL
+      outR &+= ((s * volR) >> 12) & maskR
       rhythm[i].pos += rhythm[i].step
       if rhythm[i].pos >= rhythm[i].size {
         rhythmKey &= ~UInt8(1 << i)
@@ -1004,7 +1041,7 @@ package final class FMSynthesizer {
   /// Load rhythm WAV sample (signed 16-bit PCM, mono).
   package func loadRhythmSample(index: Int, data: [Int16], sampleRate: Int) {
     guard index >= 0 && index < 6 else { return }
-    rhythm[index].sample = data
+    rhythm[index].sample = RhythmInterpolator.padded(data)
     rhythm[index].step = sampleRate * FM.rhythmFixedPointScale / outputRate
     rhythm[index].size = data.count * FM.rhythmFixedPointScale
     rhythm[index].pos = rhythm[index].size  // stopped initially
