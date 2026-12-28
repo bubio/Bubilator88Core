@@ -123,11 +123,13 @@ struct PC88Tests {
     pc88.pseudoStereoEnabled = true
     pc88.cdMixEnabled = true
     pc88.immersiveOutputEnabled = true
+    pc88.unclampedAudioEnabled = true
     pc88.forceOPNMode = true
     let sound = pc88.machine.sound
     #expect(sound.pseudoStereoEnabled)
     #expect(sound.cdMixEnabled)
     #expect(sound.immersiveOutputEnabled)
+    #expect(sound.unclampedAudioEnabled)
     #expect(sound.forceOPNMode)
   }
 

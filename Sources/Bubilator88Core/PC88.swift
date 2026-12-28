@@ -536,7 +536,8 @@ public final class PC88: @unchecked Sendable {
   public static let audioSampleRate = YM2608.sampleRate
 
   /// Samples generated since the last `takeAudioSamples()`: interleaved
-  /// stereo Float32 (L, R, L, R, …) at `audioSampleRate` (44.1kHz), −1…1.
+  /// stereo Float32 (L, R, L, R, …) at `audioSampleRate` (44.1kHz), −1…1
+  /// unless `unclampedAudioEnabled`.
   public struct AudioSamples: Sendable {
     /// The mixed output.
     public var stereo: [Float]
@@ -621,6 +622,18 @@ public final class PC88: @unchecked Sendable {
   public var immersiveOutputEnabled: Bool {
     get { machine.sound.immersiveOutputEnabled }
     set { machine.sound.immersiveOutputEnabled = newValue }
+  }
+
+  /// Let the samples of loud scenes pass −1…1 instead of clipping them there.
+  ///
+  /// The sound board itself leaves room above what its output is scaled to
+  /// here, so the clipping is audible distortion the real machine does not
+  /// have. Turn it on when the host turns the volume down after taking the
+  /// samples, and limit them wherever they are converted to integers. Off by
+  /// default.
+  public var unclampedAudioEnabled: Bool {
+    get { machine.sound.unclampedAudioEnabled }
+    set { machine.sound.unclampedAudioEnabled = newValue }
   }
 
   /// Synthesise audio at all. Turning it off skips FM, SSG, rhythm and the

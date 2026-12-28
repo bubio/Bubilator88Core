@@ -386,6 +386,10 @@ package final class YM2608 {
   /// The external source (CD audio) alone, at the level it has in the mix.
   package var cdSpatialBuffer: [Float] = []
 
+  /// Let samples pass -1...1 instead of clipping there. See
+  /// `PC88.unclampedAudioEnabled`.
+  package var unclampedAudioEnabled: Bool = false
+
   // MARK: - CD Mix Post Processing
 
   /// Output low-pass + stereo reverb, modelled on 1980s game-music CD mixes.
@@ -931,8 +935,8 @@ package final class YM2608 {
     let scale = FM.sampleScale
 
     // FM: stereo with original hardware panning, includes BEEP
-    let fmL = mask.contains(.fm) ? Self.saturate16(fmOutputL) : 0
-    let fmR = mask.contains(.fm) ? Self.saturate16(fmOutputR) : 0
+    let fmL = mask.contains(.fm) ? limitMix(Self.clipToChip(fmOutputL)) : 0
+    let fmR = mask.contains(.fm) ? limitMix(Self.clipToChip(fmOutputR)) : 0
     rateConverter.write(Float(fmL + beepSample) / scale, Float(fmR + beepSample) / scale,
                         pair: ConverterPair.fm)
 
@@ -950,8 +954,8 @@ package final class YM2608 {
     rateConverter.write(adL, adR, pair: ConverterPair.adpcm)
 
     // Rhythm: stereo with original per-instrument panning
-    let rhL = mask.contains(.rhythm) ? Self.saturate16(rhythmOutputL) : 0
-    let rhR = mask.contains(.rhythm) ? Self.saturate16(rhythmOutputR) : 0
+    let rhL = mask.contains(.rhythm) ? limitMix(Self.clipToChip(rhythmOutputL)) : 0
+    let rhR = mask.contains(.rhythm) ? limitMix(Self.clipToChip(rhythmOutputR)) : 0
     rateConverter.write(Float(rhL) / scale, Float(rhR) / scale, pair: ConverterPair.rhythm)
   }
 
@@ -969,8 +973,10 @@ package final class YM2608 {
       outL += externalL
       outR += externalR
     }
-    outL = max(-1, min(Self.outputMax, outL))
-    outR = max(-1, min(Self.outputMax, outR))
+    if !unclampedAudioEnabled {
+      outL = max(-1, min(Self.outputMax, outL))
+      outR = max(-1, min(Self.outputMax, outR))
+    }
 
     // Perform a requested delay-line clear here, on the thread that owns
     // them, rather than in the `cdMixEnabled` setter.
@@ -1025,8 +1031,15 @@ package final class YM2608 {
     max(FM.sampleMin, min(FM.sampleMax, value))
   }
 
-  static func storeSample16(_ dest: Int, _ data: Int) -> Int {
-    saturate16(dest + data)
+  /// The chip's own clip: it sums FM, ADPCM and rhythm in 18 bits and sends
+  /// 16 to its DAC. Those sources are carried here at twice the chip's scale,
+  /// so the limit is one bit higher.
+  static func clipToChip(_ value: Int) -> Int {
+    max(FM.sampleMin * 2, min(FM.sampleMax * 2 + 1, value))
+  }
+
+  private func limitMix(_ value: Int) -> Int {
+    unclampedAudioEnabled ? value : Self.saturate16(value)
   }
 
   func mixOutputFrame(
@@ -1039,9 +1052,22 @@ package final class YM2608 {
     beepSample: Int
   ) -> (Int, Int) {
     let mask = debugOutputMask
-    var mixL = mask.contains(.fm) ? Self.saturate16(fmLeft) : 0
-    var mixR = mask.contains(.fm) ? Self.saturate16(fmRight) : 0
 
+    // Summed inside the chip.
+    var mixL = mask.contains(.fm) ? fmLeft : 0
+    var mixR = mask.contains(.fm) ? fmRight : 0
+    if mask.contains(.adpcm) && debugChannelMask.adpcm {
+      if (adpcmControl2 & 0x80) != 0 { mixL += adpcmSample }
+      if (adpcmControl2 & 0x40) != 0 { mixR += adpcmSample }
+    }
+    if mask.contains(.rhythm) {
+      mixL += rhythmLeft
+      mixR += rhythmRight
+    }
+    mixL = Self.clipToChip(mixL)
+    mixR = Self.clipToChip(mixR)
+
+    // Mixed in outside it: SSG has a pin of its own.
     if mask.contains(.ssg) {
       let ssgScaled = Int((ssgSample * 16384.0).rounded())
       // Same gating as the FM path in generateFMSamples(): suppressed once the
@@ -1049,29 +1075,17 @@ package final class YM2608 {
       // two modes are mutually exclusive).
       if pseudoStereoEnabled && !fmPanDetected && !immersiveOutputEnabled {
         let (sl, sr) = chorusSSG.process(monoSample: ssgScaled)
-        mixL = Self.storeSample16(mixL, sl)
-        mixR = Self.storeSample16(mixR, sr)
+        mixL += sl
+        mixR += sr
       } else {
-        mixL = Self.storeSample16(mixL, ssgScaled)
-        mixR = Self.storeSample16(mixR, ssgScaled)
+        mixL += ssgScaled
+        mixR += ssgScaled
       }
     }
 
-    if mask.contains(.adpcm) && debugChannelMask.adpcm {
-      let adpcmL = (adpcmControl2 & 0x80) != 0 ? adpcmSample : 0
-      let adpcmR = (adpcmControl2 & 0x40) != 0 ? adpcmSample : 0
-      mixL = Self.storeSample16(mixL, adpcmL)
-      mixR = Self.storeSample16(mixR, adpcmR)
-    }
-
-    if mask.contains(.rhythm) {
-      mixL = Self.storeSample16(mixL, rhythmLeft)
-      mixR = Self.storeSample16(mixR, rhythmRight)
-    }
-
     // BEEP (mono, added to both channels)
-    mixL = Self.storeSample16(mixL, beepSample)
-    mixR = Self.storeSample16(mixR, beepSample)
+    mixL = limitMix(mixL + beepSample)
+    mixR = limitMix(mixR + beepSample)
 
     return (mixL, mixR)
   }
