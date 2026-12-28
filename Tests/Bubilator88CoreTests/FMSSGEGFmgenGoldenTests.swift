@@ -40,6 +40,8 @@ struct FMSSGEGFmgenGoldenTests {
   func matchesFmgen(index: Int) {
     let c = Self.cases[index]
     let synth = FMSynthesizer()
+    // The hashes were made with fmgen generating at 44.1kHz.
+    synth.setRatio(clock: synth.chipClock, rate: 44_100)
     #expect(synth.ratio == 161)
 
     var ch = FMCh()

@@ -58,6 +58,9 @@ public final class YM2608Renderer {
   }
 
   /// Advance by one output frame at a time to preserve chip event ordering.
+  ///
+  /// The chip has at least `frames` frames ready by then, but can be one
+  /// ahead; the surplus stays in its buffer for the next call.
   public func render(frames: Int) -> [Float] {
     guard frames > 0 else { return [] }
     chip.audioBuffer.reserveCapacity(frames * 2)
@@ -72,8 +75,8 @@ public final class YM2608Renderer {
       }
       cycles += ticks * Self.sampleRate - clockHz
     }
-    let pcm = chip.audioBuffer
-    chip.audioBuffer = []
+    let pcm = Array(chip.audioBuffer.prefix(frames * 2))
+    chip.audioBuffer.removeFirst(pcm.count)
     return pcm
   }
 }

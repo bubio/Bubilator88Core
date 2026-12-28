@@ -236,16 +236,20 @@ extension YM2608 {
       fmSynth.setLFOFreq(registers[0x22])
     }
 
+    refreshRateDependentSteps()
+
     // Appended fields. Saves from before the two-stage read pipeline lack the
     // prefetch byte; a load taken mid RAM read then returns one zero byte.
     adpcmReadPrefetch = pos < data.count ? data[pos] : 0
     if pos < data.count { pos += 1 }
 
-    // Clear transient audio buffer. The CD-mix and chorus delay lines are not
-    // part of the save state either, so drop their contents rather than
-    // carrying a tail from the pre-load audio into the restored scene.
+    // Clear transient audio buffer. The rate converter, CD-mix and chorus
+    // delay lines are not part of the save state either, so drop their
+    // contents rather than carrying a tail from the pre-load audio into the
+    // restored scene.
     audioBuffer.removeAll()
     resetPostProcessors()
+    resetRateConverter()
     chorusFM.reset()
     chorusSSG.reset()
 

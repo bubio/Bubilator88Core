@@ -86,14 +86,25 @@ import Testing
     let player = try VGMPlayer(file: file)
     for expected in [1000, 2000, 4000, 4000, 1000] {
       let edges = Self.risingEdges(in: player.render(maxFrames: 44_100))
-      #expect(abs(edges - expected) <= 1)
+      // The rate converter's delay carries up to three edges of a 4kHz tone
+      // over into the next second.
+      #expect(abs(edges - expected) <= 3)
     }
     #expect(player.isFinished)
   }
 
+  /// Counted with hysteresis: the rate converter rings faintly around zero
+  /// where a tone starts or changes.
   private static func risingEdges(in pcm: [Float]) -> Int {
-    stride(from: 2, to: pcm.count, by: 2).reduce(into: 0) { count, index in
-      if pcm[index - 2] <= 0 && pcm[index] > 0 { count += 1 }
+    let threshold = (pcm.max() ?? 0) / 4
+    var high = false
+    return stride(from: 0, to: pcm.count, by: 2).reduce(into: 0) { count, index in
+      if !high && pcm[index] > threshold {
+        high = true
+        count += 1
+      } else if high && pcm[index] < -threshold {
+        high = false
+      }
     }
   }
 

@@ -351,7 +351,7 @@ package final class Machine: @unchecked Sendable {
     self.mouse = Mouse()
     self.cdrom = CDROMDrive()
     self.cdrom.cpuClockHz = 7_987_248.0
-    self.pcg = PCG8800(sampleRate: YM2608.sampleRate)
+    self.pcg = PCG8800(sampleRate: YM2608.synthesisRate)
 
     // Wire up: Bus holds weak refs to components
     bus.keyboard = keyboard

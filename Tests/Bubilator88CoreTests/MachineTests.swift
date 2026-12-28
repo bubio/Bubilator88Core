@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+@testable import FMSynthesis
 @_spi(Debug) @testable import Bubilator88Core
 
 @Suite("Machine Tests")
@@ -813,10 +814,11 @@ struct MachineTests {
 
     machine.run(tStates: 80_000)
 
-    // Mono BEEP: take the left channel, skip the samples before the loop runs.
+    // Mono BEEP: take the left channel, skip the samples before the loop runs
+    // and has filled the rate converter.
     let left = stride(from: 0, to: machine.sound.audioBuffer.count, by: 2)
       .map { machine.sound.audioBuffer[$0] }
-      .dropFirst(4)
+      .dropFirst(4 + SampleRateConverter.taps)
     #expect(left.count > 100)
     let full: Float = 0.15
     #expect(left.allSatisfy { $0 > full * 0.25 && $0 < full * 0.75 })
@@ -843,8 +845,12 @@ struct MachineTests {
 
     let left = stride(from: 0, to: machine.sound.audioBuffer.count, by: 2)
       .map { machine.sound.audioBuffer[$0] }
-      .dropFirst(4)
-    let levels = Set(left.map { ($0 * 1000).rounded() / 1000 })
-    #expect(levels == [0, 0.15])
+      .dropFirst(4 + SampleRateConverter.taps)
+    // The square wave's edges are band-limited, so look at where it settles.
+    let settled = left.filter { abs($0) < 0.001 || abs($0 - 0.15) < 0.001 }
+    #expect(settled.contains { $0 < 0.001 } && settled.contains { $0 > 0.149 })
+    #expect(left.allSatisfy { $0 > -0.02 && $0 < 0.17 })
+    let mean = left.reduce(0, +) / Float(left.count)
+    #expect(abs(mean - 0.075) < 0.01)
   }
 }
