@@ -126,5 +126,11 @@ let package = Package(
             name: "Bubilator88CoreTests",
             dependencies: ["Bubilator88Core", "Z80", "FMSynthesis", "Peripherals", "PC88Types", "CApi", "Bubilator88Automation"]
         ),
+        // On its own because it takes most of the test run: mutation testing
+        // runs the other target once per mutant and leaves this one out.
+        .testTarget(
+            name: "ScreenRendererDifferentialTests",
+            dependencies: ["Bubilator88Core"]
+        ),
     ]
 )
