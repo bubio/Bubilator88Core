@@ -115,18 +115,6 @@ struct UPD765AReadTests {
     #expect(rig.result() == [0, 0, 0, 0, 0, 2, 0])
   }
 
-  @Test("A sector without data gives no byte, and a terminal count ends the read")
-  func emptySector() {
-    let rig = FDCRig(D88Disk([0: [Sector(0, 0, 1, size: 0)]]))
-    rig.transfer(eot: 1)
-    #expect(rig.fdc.readStatus() == 0x10)
-    #expect(rig.read().isEmpty)
-    rig.fdc.tick(tStates: 1_000)
-    #expect(rig.fdc.phase == .execution)
-    rig.fdc.terminalCount()
-    #expect(rig.result() == [0, 0, 0, 1, 0, 1, 0])
-  }
-
   @Test("The command log records what a read is about to transfer")
   func readLog() {
     let rig = FDCRig(D88Disk([0: Self.side(0, 0, 1...3)]))
@@ -288,6 +276,63 @@ struct UPD765AReadTests {
           #expect(rig.result() == [st[0] | 5, st[1], st[2]] + id, "\(status) \(deleted)")
         }
       }
+    }
+  }
+
+  /// Missing Address Mark with MD: the ID was found, but no data field
+  /// follows it. An image that says what was wrong instead is believed.
+  @Test("A sector without a data field ends the read with an error", arguments: [
+    (0x00, 0, 0x01, 0x01), (0xF0, 0, 0x01, 0x01), (0xE0, 0, 0x01, 0x01),
+    (0xB0, 0, 0x20, 0x20), (0xA0, 0, 0x20, 0x00), (0xF0, 128, 0x01, 0x01)
+  ] as [(UInt8, Int, UInt8, UInt8)])
+  func missingData(status: UInt8, size: Int, st1: UInt8, st2: UInt8) {
+    for code: UInt8 in [0x46, 0x4C, 0x66, 0xC6] {
+      let rig = FDCRig(D88Disk([1: [Sector(0, 1, 1, size: size, status: status)]]))
+      for terminalCount in [false, true] {
+        rig.transfer(code, head: 1, eot: 1)
+        #expect(rig.fdc.phase == .execution)
+        #expect(!rig.fdc.interruptPending)
+        #expect(rig.fdc.readStatus() == 0x70)
+        if terminalCount { rig.fdc.terminalCount() }
+        let (data, result) = rig.readToEnd()
+        #expect(data.isEmpty)
+        #expect(result == [0x44, st1, st2, 0, 1, 1, 0], "\(code) \(terminalCount)")
+      }
+      #expect(rig.interrupts == 2)
+    }
+  }
+
+  @Test("A read stops at the first sector without a data field")
+  func missingDataLater() {
+    let side0 = Self.side(0, 0, 1...3)
+    var gap = side0
+    gap[1] = Sector(0, 0, 2, size: 0)
+    let plain = FDCRig(D88Disk([0: gap]))
+    plain.transfer(eot: 3)
+    var (data, result) = plain.readToEnd()
+    #expect(fills(data) == [1])
+    #expect(result == [0x40, 1, 1, 0, 0, 2, 0])
+
+    // On head 1 of a multi-track read, even as its first sector.
+    let both = FDCRig(D88Disk([0: side0, 1: [Sector(0, 1, 1, size: 0), Sector(0, 1, 2)]]))
+    both.transfer(0xC6, eot: 3)
+    (data, result) = both.readToEnd()
+    #expect(fills(data) == [1, 2, 3])
+    #expect(result == [0x44, 1, 1, 0, 1, 1, 0])
+
+    // The controller is free for the next command.
+    both.transfer(eot: 3)
+    #expect(fills(both.readToEnd().data) == [1, 2, 3])
+  }
+
+  @Test("Read Track passes over a missing data field")
+  func missingDataReadTrack() {
+    for status: UInt8 in [0, 0xF0] {
+      let rig = FDCRig(D88Disk([0: [Sector(0, 0, 1, size: 0, status: status)]]))
+      rig.transfer(0x42, eot: 1)
+      let (data, result) = rig.readToEnd()
+      #expect(data.count == 128)
+      #expect(result == [0x40, 0x80, 0, 0, 0, 1, 0])
     }
   }
 

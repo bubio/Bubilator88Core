@@ -1084,7 +1084,8 @@ package final class UPD765A {
         st1 |= Self.ST1_DE
         st2 |= Self.ST2_DD
         st0 |= Self.ST0_IC_AT
-      } else if sector.status != 0 {
+      } else if sector.status != 0 && Self.missingDataStatus(sector) == nil {
+        // Without a data field, `loadExecutionReadSector` sets the error.
         st1 |= Self.ST1_DE
         st0 |= Self.ST0_IC_AT
       }
@@ -2277,7 +2278,8 @@ package final class UPD765A {
 
   private func completedReadHead() -> UInt8 {
     var sectorIndex = max(0, executionCurrentSectorIndex)
-    if dataIndex == 0 && sectorIndex > 0 {
+    // An empty buffer means the read failed on this sector, not before it.
+    if dataIndex == 0 && sectorIndex > 0 && !dataBuffer.isEmpty {
       sectorIndex -= 1
     }
     if executionMT && executionHD == 0 {
@@ -2321,13 +2323,44 @@ package final class UPD765A {
     }
     executionCurrentSectorIndex = index
     let sector = executionReadSectors[index]
-    dataBuffer = sector.data
     dataIndex = 0
+    readByteWaitClocks = 0
+    if command != .readDiagnostic, let missing = Self.missingDataStatus(sector) {
+      // No byte will come, so nothing else would end the command. Go straight
+      // to the pause that follows the last byte of a read; the result then
+      // names this sector.
+      dataBuffer = []
+      executionSectorSize = 1
+      readByteReady = false
+      st0 |= Self.ST0_IC_AT
+      st1 |= missing.st1
+      st2 |= missing.st2
+      if index > 0 {
+        chrn.h = sector.h
+        chrn.r = sector.r
+      }
+      readGraceClocks = Self.readCompletionGraceClocks
+      return
+    }
+    dataBuffer = sector.data
     executionSectorSize = max(1, sector.data.count)
     readByteReady = !dataBuffer.isEmpty
-    readByteWaitClocks = 0
     interruptPending = true
     onInterrupt?()
+  }
+
+  /// ST1 and ST2 for a sector whose ID has no data field after it, or nil if
+  /// there is data to read. D88 marks one with status F0h or a data size of
+  /// zero. If the image gives a CRC error as the reason, that is reported;
+  /// otherwise the FDC found no data address mark. Not checked against
+  /// hardware.
+  private static func missingDataStatus(_ sector: D88Disk.Sector) -> (st1: UInt8, st2: UInt8)? {
+    guard sector.data.isEmpty || sector.status == 0xF0 else { return nil }
+    switch sector.status {
+    case 0xA0: return (ST1_DE, 0)
+    case 0xB0: return (ST1_DE, ST2_DD)
+    default: return (ST1_MA, ST2_MD)
+    }
   }
 
   /// Load one sector's worth of target storage into `dataBuffer` for NON-DMA
