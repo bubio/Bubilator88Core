@@ -103,8 +103,8 @@ struct UPD765AProtocolTests {
 
   @Test("Specify sets the step rate, head times and transfer mode")
   func specify() {
-    // Clocks at 8000 per ms, for the 4 MHz FDC clock of a 5.25" drive: twice
-    // the times the data sheet gives for 8 MHz.
+    // What the core does today: steps of 2, 32 and 4 ms, at 8000 clocks per
+    // ms. Not checked against hardware.
     for value in UInt8.min...UInt8.max {
       let rig = FDCRig()
       rig.send(0x03, value, value ^ 0xA5)
