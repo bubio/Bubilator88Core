@@ -78,24 +78,30 @@ struct CApiTests {
   /// A main ROM that keys on a loud FM channel with all three SSG channels,
   /// then loops for ever.
   private func loudROM() -> [UInt8] {
-    let writes: [(UInt8, UInt8)] = [
-      (0x29, 0x80), (0xB0, 0x07), (0xB4, 0xC0),
-      (0x07, 0x38), (0x00, 100), (0x08, 0x0F), (0x09, 0x0F), (0x0A, 0x0F),
-    ] + [UInt8(0), 4, 8, 12].flatMap { slot -> [(UInt8, UInt8)] in
-      [(0x30 + slot, 1), (0x40 + slot, 0), (0x50 + slot, 0x1F), (0x60 + slot, 0),
-       (0x70 + slot, 0), (0x80 + slot, 0xFF)]
-    } + [(0xA4, 0x24), (0xA0, 0x0E), (0x28, 0xF0)]
+    // Register, value pairs. Built up in steps: as one expression this is too
+    // much for the type checker of Swift 6.3.
+    var table: [UInt8] = [
+      0x29, 0x80, 0xB0, 0x07, 0xB4, 0xC0,
+      0x07, 0x38, 0x00, 100, 0x08, 0x0F, 0x09, 0x0F, 0x0A, 0x0F,
+    ]
+    for slot: UInt8 in [0, 4, 8, 12] {
+      table += [0x30 + slot, 1, 0x40 + slot, 0, 0x50 + slot, 0x1F] as [UInt8]
+      table += [0x60 + slot, 0, 0x70 + slot, 0, 0x80 + slot, 0xFF] as [UInt8]
+    }
+    table += [0xA4, 0x24, 0xA0, 0x0E, 0x28, 0xF0] as [UInt8]
     let program: [UInt8] = [
       0xF3,                       // DI
       0x21, 0x12, 0x00,           // LD HL,table
-      0x06, UInt8(writes.count),  // LD B,count
+      0x06, UInt8(table.count / 2),  // LD B,count
       0x7E, 0xD3, 0x44, 0x23,     // loop: LD A,(HL) / OUT (44h),A / INC HL
       0x7E, 0xD3, 0x45, 0x23,     // LD A,(HL) / OUT (45h),A / INC HL
       0x10, 0xF6,                 // DJNZ loop
       0x18, 0xFE,                 // JR $
     ]
-    let rom = program + writes.flatMap { [$0.0, $0.1] }
-    return rom + [UInt8](repeating: 0, count: 0x8000 - rom.count)
+    var rom = [UInt8](repeating: 0, count: 0x8000)
+    rom.replaceSubrange(0..<program.count, with: program)
+    rom.replaceSubrange(program.count..<(program.count + table.count), with: table)
+    return rom
   }
 
   /// The largest magnitude `b88_drain_audio` hands out while `loudROM` plays.
