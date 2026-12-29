@@ -1345,7 +1345,7 @@ package final class UPD765A {
       phase = .execution
       // Per-sector buffering: accept bytes for one sector at a time.
       loadExecutionWriteSector(index: 0)
-      let totalBytes = executionWriteSectors.reduce(0) { $0 + $1.data.count }
+      let totalBytes = executionWriteSectors.reduce(0) { $0 + Self.writeSize($1) }
       logCommand("WriteData", dataSize: totalBytes)
       fdcLog.debug("FDC WriteData: drive=\(us) C=\(chrn.c) H=\(hd) R=\(chrn.r) expecting \(totalBytes) bytes across \(executionWriteSectors.count) sector(s)")
     } else {
@@ -2350,12 +2350,11 @@ package final class UPD765A {
   }
 
   /// ST1 and ST2 for a sector whose ID has no data field after it, or nil if
-  /// there is data to read. D88 marks one with status F0h or a data size of
-  /// zero. If the image gives a CRC error as the reason, that is reported;
-  /// otherwise the FDC found no data address mark. Not checked against
-  /// hardware.
+  /// there is data to read. If the image gives a CRC error as the reason,
+  /// that is reported; otherwise the FDC found no data address mark. Not
+  /// checked against hardware.
   private static func missingDataStatus(_ sector: D88Disk.Sector) -> (st1: UInt8, st2: UInt8)? {
-    guard sector.data.isEmpty || sector.status == 0xF0 else { return nil }
+    guard !sector.hasDataField else { return nil }
     switch sector.status {
     case 0xA0: return (ST1_DE, 0)
     case 0xB0: return (ST1_DE, ST2_DD)
@@ -2375,14 +2374,21 @@ package final class UPD765A {
       return
     }
     executionCurrentSectorIndex = index
-    let sector = executionWriteSectors[index]
-    dataBuffer = [UInt8](repeating: 0, count: sector.data.count)
+    let size = Self.writeSize(executionWriteSectors[index])
+    dataBuffer = [UInt8](repeating: 0, count: size)
     dataIndex = 0
-    dataBufferExpectedSize = sector.data.count
+    dataBufferExpectedSize = size
     writeByteReady = true
     writeByteWaitClocks = 0
     interruptPending = true
     onInterrupt?()
+  }
+
+  /// Bytes a write to `sector` takes: as many as the image holds for it, or
+  /// what N stands for if it holds none. The FDC writes the data mark itself,
+  /// so it needs only the ID to be there.
+  private static func writeSize(_ sector: D88Disk.Sector) -> Int {
+    sector.data.isEmpty ? 128 << min(Int(sector.n), 7) : sector.data.count
   }
 
   private func logCommand(_ name: String, dataSize: Int) {

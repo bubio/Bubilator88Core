@@ -67,6 +67,47 @@ struct UPD765AWriteTests {
     }
   }
 
+  /// A write lays down the data mark and the data, so all it needs is the ID.
+  @Test("A sector without a data field gets one of the size its N gives", arguments: [
+    (0, 128), (1, 256), (3, 1024), (7, 16_384), (0xF7, 16_384)
+  ] as [(UInt8, Int)])
+  func writeMissingData(n: UInt8, size: Int) {
+    let rig = FDCRig(D88Disk([0: [Sector(0, 0, 1, n: n, size: 0), Sector(0, 0, 2, n: n, size: 5)]]))
+    rig.transfer(0x45, n: n, eot: 2)
+    #expect(rig.write(Self.block(7, size + 9)) == size + 5)
+    #expect(rig.writes.map(\.r) == [1, 2])
+    #expect(rig.writes.map(\.data) == [Self.block(7, size), Self.block(7, 5)])
+    #expect(rig.result() == [0, 0, 0, 0, 0, 2, n])
+    #expect(rig.fdc.commandLog.map(\.dataSize) == [size + 5])
+  }
+
+  @Test("A written data field can be read, and stays in the saved image")
+  func readBackMissingData() throws {
+    for (status, size) in [(0x00, 0), (0xF0, 0), (0xB0, 0), (0xF0, 128)] as [(UInt8, Int)] {
+      var disk = D88Disk([0: [Sector(0, 0, 1, size: size, status: status), Sector(0, 0, 2, fill: 2)]])
+      let data = Self.block(7)
+      let written = disk.writeSector(track: 0, c: 0, h: 0, r: 1, data: data)
+      #expect(written)
+      let image = try #require(disk.serialize())
+      let rig = FDCRig(try #require(D88Disk.parse(data: image)))
+      rig.transfer(eot: 2)
+      let (read, result) = rig.readToEnd()
+      #expect(read == data + Self.block(2), "\(status) \(size)")
+      #expect(result == [0x40, 0x80, 0, 0, 0, 2, 0])
+    }
+  }
+
+  @Test("Writing a sector that has data keeps its status")
+  func writeKeepsStatus() {
+    var disk = D88Disk([0: [Sector(0, 0, 1, status: 0xB0), Sector(0, 0, 2, size: 0, status: 0xF0)]])
+    let written = [
+      disk.writeSector(track: 0, c: 0, h: 0, r: 1, data: Self.block(7)),
+      disk.writeSector(track: 0, c: 0, h: 0, r: 2, data: [])
+    ]
+    #expect(written == [true, true])
+    #expect(disk.tracks[0].map(\.status) == [0xB0, 0xF0])
+  }
+
   @Test("A terminal count drops the sector it interrupts")
   func writeTerminalCount() {
     // Bytes written -> sectors on the disk, R and ST0 of the result.

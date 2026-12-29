@@ -55,6 +55,12 @@ public struct D88Disk: Sendable {
       128 << Int(n)
     }
 
+    /// False if the ID has no data field after it. D88 marks that with a data
+    /// size of zero, or with status F0h (no data address mark).
+    package var hasDataField: Bool {
+      !data.isEmpty && status != 0xF0
+    }
+
     /// An empty sector: all ID fields zero, no data.
     public init() {
       c = 0; h = 0; r = 0; n = 0
@@ -321,11 +327,17 @@ public struct D88Disk: Sendable {
 
   /// Replace the data of the first sector on `track` matching C/H/R. Returns
   /// false if the disk is write-protected or there is no such sector.
+  ///
+  /// A sector without a data field gets one, which clears the status that
+  /// recorded why it could not be read.
   public mutating func writeSector(track: Int, c: UInt8, h: UInt8, r: UInt8, data: [UInt8]) -> Bool {
     guard !writeProtected else { return false }
     guard track >= 0 && track < tracks.count else { return false }
 
     if let idx = tracks[track].firstIndex(where: { $0.c == c && $0.h == h && $0.r == r }) {
+      if !tracks[track][idx].hasDataField && !data.isEmpty {
+        tracks[track][idx].status = 0
+      }
       tracks[track][idx].data = data
       dirty = true
       return true
