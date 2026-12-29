@@ -1,3 +1,4 @@
+import Bubilator88Core
 import PC88Types
 import Peripherals
 import Testing
@@ -130,6 +131,88 @@ struct UPD765AProtocolTests {
     #expect(rig.steps.map(\.track) == [1])
     rig.fdc.tick(tStates: 6 * 4_000)
     #expect(rig.steps.map(\.track) == [1, 2])
+  }
+
+  // MARK: - FDC clock
+
+  /// What the disk ROM sends for 2D, 2DD and 2HD, with the value it writes to
+  /// port F4h. The head load time comes out as 48 ms in all three.
+  @Test("Bit 5 of the drive control doubles the FDC clock", arguments: [
+    (0x00, 0xDA, 0x19, 6), (0x0C, 0xEA, 0x19, 4), (0x2F, 0xDF, 0x31, 3)
+  ] as [(UInt8, UInt8, UInt8, Int)])
+  func diskROMStepRates(control: UInt8, first: UInt8, second: UInt8, ms: Int) {
+    for controlFirst in [true, false] {
+      let rig = FDCRig(nil, nil)
+      if controlFirst { rig.fdc.setDriveControl(control) }
+      rig.send(0x03, first, second)
+      rig.fdc.setDriveControl(control)
+      rig.send(0x0F, 0x00, 2)
+      rig.fdc.tick(tStates: ms * 4_000 - 1)
+      #expect(rig.steps.isEmpty)
+      rig.fdc.tick(tStates: 1)
+      #expect(rig.steps.map(\.track) == [1])
+      rig.fdc.tick(tStates: ms * 4_000)
+      #expect(rig.steps.map(\.track) == [1, 2])
+      rig.send(0x08)
+      _ = rig.result()
+      rig.send(0x07, 0x00)
+      rig.fdc.tick(tStates: ms * 4_000 - 1)
+      #expect(rig.steps.count == 2)
+      rig.fdc.tick(tStates: 1)
+      #expect(rig.steps.count == 3)
+    }
+  }
+
+  @Test("At 8 MHz bytes come every 64 clocks, and the pauses are half as long")
+  func fastTransfers() {
+    for (control, half) in [(0x1F, 1), (0x20, 2), (0x2F, 2)] as [(UInt8, Int)] {
+      let rig = FDCRig(D88Disk([0: [.init(0, 0, 1)]], type: .twoHD))
+      let fdc = rig.fdc
+      fdc.setDriveControl(control)
+      func waits(_ clocks: Int, for ready: () -> Bool) {
+        fdc.tick(tStates: clocks / half - 1)
+        #expect(!ready(), "\(control) \(clocks)")
+        fdc.tick(tStates: 1)
+        #expect(ready(), "\(control) \(clocks)")
+      }
+      rig.transfer(eot: 1)
+      _ = rig.read(1)
+      waits(128) { fdc.readByteReady }
+      _ = rig.read()
+      waits(800) { fdc.phase == .result }
+      _ = rig.result()
+
+      rig.transfer(0x45, eot: 1)
+      rig.send(1)
+      waits(128) { fdc.writeByteReady }
+      fdc.terminalCount()
+      _ = rig.result()
+
+      rig.send(0x4D, 0x00, 0, 1, 0x1B, 0)
+      rig.send(1)
+      waits(128) { fdc.writeByteReady }
+      fdc.terminalCount()
+
+      rig.send(0x4A, 0x00)
+      waits(51_200) { fdc.phase == .result }
+    }
+  }
+
+  @Test("Port F4h sets the clock, a save state keeps it, and a reset clears it")
+  func clockState() throws {
+    let system = SubSystem()
+    system.subBus.ioWrite(0xF4, value: 0x2F)
+    #expect(system.fdc.fastClock)
+    var writer = SaveStateWriter()
+    system.writeSaveState(to: &writer)
+    let restored = SubSystem()
+    var reader = SaveStateReader(writer.data)
+    try restored.readSaveState(from: &reader)
+    #expect(restored.fdc.fastClock)
+    system.reset()
+    #expect(!system.fdc.fastClock)
+    system.subBus.ioWrite(0xF4, value: 0x0F)
+    #expect(!system.fdc.fastClock)
   }
 
   @Test("Commands on a drive without a disk end at once with Not Ready")

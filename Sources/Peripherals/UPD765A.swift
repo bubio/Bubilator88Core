@@ -175,7 +175,8 @@ package final class UPD765A {
   package var seekTarget: [UInt8] = [0, 0, 0, 0]  // Target cylinder
   package var seekWait: [Int] = [0, 0, 0, 0]       // Clocks until seek complete
 
-  /// Specify parameters
+  /// Specify parameters, for the 4 MHz clock. `atFDCClock` gives the time
+  /// that passes at the current one.
   package var srtClocks: Int = 2 * UPD765A.clocksPerMs  // Step Rate Time in clocks (default 2ms)
   package var hutClocks: Int = 0
   package var hltClocks: Int = 0
@@ -297,9 +298,20 @@ package final class UPD765A {
   /// applies before collapsing the read into result phase.
   package static let readCompletionGraceClocks: Int = 800
 
+  /// Time of one byte on a 2D or 2DD disk: 250 kbps at 4 MHz.
   package static let readByteClocks = 128
   /// `tick` counts the sub-CPU's clock, which is always 4 MHz.
   private static let clocksPerMs = 4000
+
+  /// The FDC runs at 8 MHz, for 2HD disks, instead of 4 MHz. Set by bit 5 of
+  /// the drive control; a save state restores it from there.
+  package private(set) var fastClock = false
+
+  /// All of the FDC's times follow its clock, and so does the data rate. The
+  /// constants here are for 4 MHz; at 8 MHz everything takes half as long.
+  private func atFDCClock(_ clocks: Int) -> Int {
+    fastClock ? clocks / 2 : clocks
+  }
 
   // MARK: - Command Log (debugging)
 
@@ -341,6 +353,7 @@ package final class UPD765A {
     pcn = [0, 0, 0, 0]
     physicalCylinder = [0, 0, 0, 0]
     doubleStep = [false, false, false, false]
+    fastClock = false
     seekState = [.stopped, .stopped, .stopped, .stopped]
     seekMoving = [false, false, false, false]
     seekAbnormal = [false, false, false, false]
@@ -465,12 +478,12 @@ package final class UPD765A {
           if nextIndex < executionReadSectors.count {
             loadExecutionReadSector(index: nextIndex)
           } else {
-            readGraceClocks = Self.readCompletionGraceClocks
+            readGraceClocks = atFDCClock(Self.readCompletionGraceClocks)
           }
         }
       } else {
         // NON-DMA mode: next byte becomes ready after one byte time.
-        readByteWaitClocks = Self.readByteClocks
+        readByteWaitClocks = atFDCClock(Self.readByteClocks)
       }
       return byte
 
@@ -524,7 +537,7 @@ package final class UPD765A {
       if command == .writeID {
         handleFormatByte(value)
         if phase == .execution && dataIndex < dataBufferExpectedSize {
-          writeByteWaitClocks = Self.readByteClocks
+          writeByteWaitClocks = atFDCClock(Self.readByteClocks)
         }
       } else if dataIndex >= dataBufferExpectedSize {
         // End of the current write sector. `advanceExecutionWrite`
@@ -536,7 +549,7 @@ package final class UPD765A {
         // DIO edge for host software to misinterpret.
         advanceExecutionWrite(toNextIndex: executionCurrentSectorIndex + 1)
       } else {
-        writeByteWaitClocks = Self.readByteClocks
+        writeByteWaitClocks = atFDCClock(Self.readByteClocks)
       }
 
     default:
@@ -574,7 +587,13 @@ package final class UPD765A {
   /// Port 0xF4 TD bits match M88M:
   /// - TDx=0: 48TPI logical cylinders double-step on a 96TPI mechanism.
   /// - TDx=1: 96TPI direct stepping.
+  ///
+  /// Bit 5 selects the FDC's clock: 0 = 4 MHz, 1 = 8 MHz. The disk ROM sets it
+  /// around every access to a 2HD disk, and sends Specify again with values
+  /// for the doubled clock each time. Bits 0 and 1 put a drive in 2HD mode;
+  /// they stay set between accesses and do not affect the FDC's times.
   package func setDriveControl(_ value: UInt8) {
+    fastClock = value & 0x20 != 0
     for drive in 0..<2 {
       doubleStep[drive] = (value & UInt8(0x04 << drive)) == 0
       physicalCylinder[drive] = physicalCylinderForLogical(pcn[drive], drive: drive)
@@ -678,7 +697,7 @@ package final class UPD765A {
           }
           break
         }
-        seekWait[i] += srtClocks
+        seekWait[i] += atFDCClock(srtClocks)
       }
     }
   }
@@ -849,8 +868,8 @@ package final class UPD765A {
     ndMode = (cmdBytes[1] & 0x01) != 0
 
     // The data sheet gives steps of 1, 16 and 2 ms for an 8 MHz FDC clock.
-    // A 2D drive runs the FDC at 4 MHz, which doubles them: the disk ROM's
-    // SRT=Dh is 6 ms a track. 2HD (8 MHz) is not told apart here.
+    // At 4 MHz they double: the disk ROM's SRT=Dh is 6 ms a track on a 2D
+    // disk, and 3 ms on a 2HD disk with the FDC at 8 MHz.
     srtClocks = (16 - srt) * 2 * Self.clocksPerMs
     hutClocks = hut * 32 * Self.clocksPerMs
     hltClocks = hlt * 4 * Self.clocksPerMs
@@ -1469,7 +1488,7 @@ package final class UPD765A {
     // between sector ID headers passing under the head. Enter execution
     // phase with a countdown; tick() completes the command later.
     phase = .execution
-    readIDWaitClocks = Self.readIDBaseClocks
+    readIDWaitClocks = atFDCClock(Self.readIDBaseClocks)
     logCommand("ReadID", dataSize: 0)
   }
 
@@ -1563,7 +1582,7 @@ package final class UPD765A {
     } else {
       seekState[us] = .moving
       seekMoving[us] = true
-      seekWait[us] = srtClocks
+      seekWait[us] = atFDCClock(srtClocks)
     }
     phase = .idle
   }
@@ -1584,7 +1603,7 @@ package final class UPD765A {
     } else {
       seekState[us] = .moving
       seekMoving[us] = true
-      seekWait[us] = srtClocks
+      seekWait[us] = atFDCClock(srtClocks)
     }
     phase = .idle
   }
@@ -2339,7 +2358,7 @@ package final class UPD765A {
         chrn.h = sector.h
         chrn.r = sector.r
       }
-      readGraceClocks = Self.readCompletionGraceClocks
+      readGraceClocks = atFDCClock(Self.readCompletionGraceClocks)
       return
     }
     dataBuffer = sector.data
