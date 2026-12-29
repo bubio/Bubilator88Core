@@ -339,6 +339,15 @@ public func b88_set_cd_mix(_ handle: UnsafeMutableRawPointer?, _ enabled: Int32)
   context(handle)?.pc88.cdMixEnabled = enabled != 0
 }
 
+/// Let the samples of loud scenes pass ±1 instead of clipping them there
+/// (`PC88.unclampedAudioEnabled`). Off by default. Turn it on when the host
+/// turns the volume down after draining, and limit the samples wherever they
+/// are converted to integers.
+@_cdecl("b88_set_unclamped_audio")
+public func b88_set_unclamped_audio(_ handle: UnsafeMutableRawPointer?, _ enabled: Int32) {
+  context(handle)?.pc88.unclampedAudioEnabled = enabled != 0
+}
+
 // MARK: - Machine control
 
 /// Set DIP SW1 raw value (e.g. 0xC3 = N88-BASIC, 0xC2 = N-BASIC).
@@ -605,7 +614,8 @@ public func b88_render_rgba_ex(_ handle: UnsafeMutableRawPointer?,
 
 /// Drain up to `maxPairs` stereo sample pairs (44.1 kHz, interleaved L,R) from
 /// the YM2608 output into `outPtr`. Returns the number of pairs written and
-/// clears what was drained from the core buffer.
+/// clears what was drained from the core buffer. Samples are within ±1 unless
+/// `b88_set_unclamped_audio` is on; then loud scenes go past it.
 @_cdecl("b88_drain_audio")
 public func b88_drain_audio(_ handle: UnsafeMutableRawPointer?,
                             _ outPtr: UnsafeMutablePointer<Float>?,
