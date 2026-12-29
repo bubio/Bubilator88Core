@@ -176,7 +176,7 @@ package final class UPD765A {
   package var seekWait: [Int] = [0, 0, 0, 0]       // Clocks until seek complete
 
   /// Specify parameters
-  package var srtClocks: Int = 16000  // Step Rate Time in clocks (default 2ms)
+  package var srtClocks: Int = 2 * UPD765A.clocksPerMs  // Step Rate Time in clocks (default 2ms)
   package var hutClocks: Int = 0
   package var hltClocks: Int = 0
   package var ndMode: Bool = true     // Non-DMA mode
@@ -298,6 +298,8 @@ package final class UPD765A {
   package static let readCompletionGraceClocks: Int = 800
 
   package static let readByteClocks = 128
+  /// `tick` counts the sub-CPU's clock, which is always 4 MHz.
+  private static let clocksPerMs = 4000
 
   // MARK: - Command Log (debugging)
 
@@ -846,10 +848,12 @@ package final class UPD765A {
     let hlt = Int((cmdBytes[1] >> 1) & 0x7F)
     ndMode = (cmdBytes[1] & 0x01) != 0
 
-    // Convert to clock cycles (at 8MHz = 8000 clocks per ms)
-    srtClocks = (16 - srt) * 2 * 8000
-    hutClocks = hut * 32 * 8000
-    hltClocks = hlt * 4 * 8000
+    // The data sheet gives steps of 1, 16 and 2 ms for an 8 MHz FDC clock.
+    // A 2D drive runs the FDC at 4 MHz, which doubles them: the disk ROM's
+    // SRT=Dh is 6 ms a track. 2HD (8 MHz) is not told apart here.
+    srtClocks = (16 - srt) * 2 * Self.clocksPerMs
+    hutClocks = hut * 32 * Self.clocksPerMs
+    hltClocks = hlt * 4 * Self.clocksPerMs
 
     logCommand("Specify", dataSize: 0)
   }

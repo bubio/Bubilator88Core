@@ -1270,14 +1270,14 @@ struct UPD765ATests {
     fdc.writeData(0x00)
     fdc.writeData(3)     // target track 3
 
-    // Tick enough for one step (SRT = (16-15)*2ms = 2ms = 16000 clocks)
-    fdc.tick(tStates: 16001)
+    // Tick enough for one step (SRT = (16-15)*2ms = 2ms = 8000 clocks)
+    fdc.tick(tStates: 8001)
     #expect(fdc.pcn[0] == 1)
 
-    fdc.tick(tStates: 16001)
+    fdc.tick(tStates: 8001)
     #expect(fdc.pcn[0] == 2)
 
-    fdc.tick(tStates: 16001)
+    fdc.tick(tStates: 8001)
     #expect(fdc.pcn[0] == 3)
     #expect(fdc.interruptPending == true)
   }
@@ -1454,7 +1454,7 @@ struct UPD765ATests {
     let fdc = UPD765A()
     fdc.pcn[0] = 0
 
-    // Set fast SRT: SRT=15 → (16-15)*2ms = 2ms = 16000 clocks
+    // Set fast SRT: SRT=15 → (16-15)*2ms = 2ms = 8000 clocks
     fdc.writeData(0x03)
     fdc.writeData(0xF0)  // SRT=15
     fdc.writeData(0x01)  // ND=1
@@ -1466,9 +1466,9 @@ struct UPD765ATests {
     // Verify seekMoving is active
     #expect(fdc.isSeeking == true)
 
-    // After 5 steps × 16000 clocks each, seek should complete
+    // After 5 steps × 8000 clocks each, seek should complete
     for step in 1...5 {
-      fdc.tick(tStates: 16001)
+      fdc.tick(tStates: 8001)
       #expect(fdc.pcn[0] == UInt8(step))
     }
 
