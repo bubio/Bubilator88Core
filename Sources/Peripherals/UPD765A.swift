@@ -2183,6 +2183,7 @@ package final class UPD765A {
   /// point one sector past the one that was just finished if TC arrives
   /// right at that boundary (dataIndex == 0 in the freshly loaded sector).
   /// Detect that case and step the effective sector index back by one.
+  /// C wraps: IDs come from the disk image, and C=FFh is a valid one.
   private func advanceCHRNForTC() {
     var sectorIndex = max(0, executionCurrentSectorIndex)
     if dataIndex == 0 && sectorIndex > 0 {
@@ -2197,7 +2198,7 @@ package final class UPD765A {
         chrn.r = next.r
       } else {
         if executionUsesLogicalSequence {
-          chrn.c += 1
+          chrn.c &+= 1
           chrn.h = executionMT ? UInt8(executionHD ^ 1) : executionStartH
           chrn.r = 1
           return
@@ -2224,7 +2225,7 @@ package final class UPD765A {
     if !executionMT {
       // Non-MT
       if currentR >= Int(eot) {
-        chrn.c += 1
+        chrn.c &+= 1
         chrn.r = 1
       } else {
         chrn.r = UInt8(currentR + 1)
@@ -2245,7 +2246,7 @@ package final class UPD765A {
         // Head 1
         if currentR >= Int(eot) {
           chrn.h = UInt8(currentH ^ 1)
-          chrn.c += 1
+          chrn.c &+= 1
           chrn.r = 1
         } else {
           chrn.h = UInt8(currentH)
