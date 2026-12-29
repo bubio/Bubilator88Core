@@ -196,6 +196,19 @@ struct UPD765AReadTests {
     }
   }
 
+  /// The register is eight bits wide. One case each for a plain read, a
+  /// multi-track read that ends on head 1, and an EOT < R read.
+  @Test("After cylinder FFh the result names cylinder 0", arguments: [
+    (0x46, 0, 1), (0xC6, 1, 1), (0x46, 0, 0x31)
+  ] as [(UInt8, UInt8, UInt8)])
+  func terminalCountOnLastCylinder(command: UInt8, head: UInt8, r: UInt8) {
+    let rig = FDCRig(D88Disk([Int(head): [Sector(0xFF, head, r)]]))
+    rig.transfer(command, head: head, c: 0xFF, r: r, eot: 1)
+    #expect(rig.read(128).count == 128)
+    rig.fdc.terminalCount()
+    #expect(rig.result() == [head << 2, 0, 0, 0, 0, 1, 0])
+  }
+
   @Test("A terminal count before the first byte still counts as one sector")
   func terminalCountBeforeFirstByte() {
     let rig = FDCRig(D88Disk([0: Self.side(0, 0, 1...3)]))
