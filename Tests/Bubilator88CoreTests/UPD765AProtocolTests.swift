@@ -103,19 +103,33 @@ struct UPD765AProtocolTests {
 
   @Test("Specify sets the step rate, head times and transfer mode")
   func specify() {
-    // What the core does today: steps of 2, 32 and 4 ms, at 8000 clocks per
-    // ms. Not checked against hardware.
+    // Steps of 1, 16 and 2 ms in the data sheet, for an 8 MHz clock. The FDC
+    // of a 2D drive gets 4 MHz, which doubles them; its clocks are counted
+    // at the same 4 MHz.
     for value in UInt8.min...UInt8.max {
       let rig = FDCRig()
       rig.send(0x03, value, value ^ 0xA5)
       let second = Int(value ^ 0xA5)
-      #expect(rig.fdc.srtClocks == (16 - Int(value) / 16) * 16_000, "\(value)")
-      #expect(rig.fdc.hutClocks == Int(value) % 16 * 256_000, "\(value)")
-      #expect(rig.fdc.hltClocks == second / 2 * 32_000, "\(value)")
+      #expect(rig.fdc.srtClocks == (16 - Int(value) / 16) * 2 * 4_000, "\(value)")
+      #expect(rig.fdc.hutClocks == Int(value) % 16 * 32 * 4_000, "\(value)")
+      #expect(rig.fdc.hltClocks == second / 2 * 4 * 4_000, "\(value)")
       #expect(rig.fdc.ndMode == !second.isMultiple(of: 2), "\(value)")
       #expect(rig.fdc.phase == .idle)
       #expect(rig.interrupts == 0)
     }
+  }
+
+  @Test("The step rate the disk ROM asks for is 6 ms a track")
+  func diskROMStepRate() {
+    let rig = FDCRig(nil, nil)
+    rig.send(0x03, 0xDA, 0x19)
+    rig.send(0x0F, 0x00, 2)
+    rig.fdc.tick(tStates: 6 * 4_000 - 1)
+    #expect(rig.steps.isEmpty)
+    rig.fdc.tick(tStates: 1)
+    #expect(rig.steps.map(\.track) == [1])
+    rig.fdc.tick(tStates: 6 * 4_000)
+    #expect(rig.steps.map(\.track) == [1, 2])
   }
 
   @Test("Commands on a drive without a disk end at once with Not Ready")
@@ -207,7 +221,7 @@ struct UPD765AProtocolTests {
     for drive in 0..<2 {
       let rig = FDCRig(nil, nil)
       let fdc = rig.fdc
-      rig.send(0x03, 0xE0, 0x01)  // 32000 clocks per step
+      rig.send(0x03, 0xE0, 0x01)  // 16000 clocks per step
       fdc.pcn[drive] = 5
       rig.send(0x0F, UInt8(drive), 8)
       #expect(fdc.phase == .idle)
@@ -215,13 +229,13 @@ struct UPD765AProtocolTests {
       #expect(fdc.isSeeking)
       #expect(rig.interrupts == 0)
 
-      fdc.tick(tStates: 31_999)
+      fdc.tick(tStates: 15_999)
       #expect(rig.steps.isEmpty)
       fdc.tick(tStates: 1)
       #expect(rig.steps == [.init(drive: drive, track: 6)])
       // Time beyond a step counts towards the next one.
-      fdc.tick(tStates: 32_010)
-      fdc.tick(tStates: 31_989)
+      fdc.tick(tStates: 16_010)
+      fdc.tick(tStates: 15_989)
       #expect(rig.steps.count == 2)
       #expect(!fdc.interruptPending)
       fdc.tick(tStates: 1)
@@ -240,7 +254,7 @@ struct UPD765AProtocolTests {
 
       rig.send(0x07, UInt8(drive))
       #expect(fdc.phase == .idle)
-      fdc.tick(tStates: 32_000 * 8 - 1)
+      fdc.tick(tStates: 16_000 * 8 - 1)
       #expect(rig.steps.map(\.track) == [6, 7, 8, 7, 6, 5, 4, 3, 2, 1])
       #expect(rig.interrupts == 1)
       fdc.tick(tStates: 1)
@@ -281,7 +295,7 @@ struct UPD765AProtocolTests {
     rig.fdc.pcn[0] = 5
     for target: UInt8 in [9, 1] {
       rig.send(0x0F, 0x00, target)
-      rig.fdc.tick(tStates: 15_999)
+      rig.fdc.tick(tStates: 7_999)
       rig.send(0x0F, 0x00, 5)
       rig.fdc.tick(tStates: 1_000_000)
       #expect(rig.steps.isEmpty)
@@ -345,7 +359,7 @@ struct UPD765AProtocolTests {
     let before = rig.interrupts
     // Leave the next byte pending, so that only the seek can interrupt.
     rig.fdc.readByteWaitClocks = 1_000_000
-    rig.fdc.tick(tStates: 16_000)
+    rig.fdc.tick(tStates: 8_000)
     #expect(rig.fdc.pcn[1] == 1)
     #expect(!rig.fdc.interruptPending)
     #expect(rig.interrupts == before)
@@ -380,12 +394,12 @@ struct UPD765AProtocolTests {
     rig.fdc.setDriveControl(0x08)
     for drive: UInt8 in 0...1 {
       rig.send(0x0F, drive, 3)
-      rig.fdc.tick(tStates: 16_000 * 3)
+      rig.fdc.tick(tStates: 8_000 * 3)
     }
     #expect(rig.fdc.physicalCylinder == [6, 3, 0, 0])
     for drive: UInt8 in 0...1 {
       rig.send(0x0F, drive, 1)
-      rig.fdc.tick(tStates: 16_000 * 2)
+      rig.fdc.tick(tStates: 8_000 * 2)
     }
     #expect(rig.fdc.physicalCylinder == [2, 1, 0, 0])
   }
