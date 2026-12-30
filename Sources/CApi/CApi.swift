@@ -49,12 +49,12 @@ public final class B88Context {
   ///
   /// `fddSeekCount` is a COUNT, not a boolean: the host only samples once per
   /// rendered frame (~16.7ms), but a multi-track seek can fire `onSeekStep`
-  /// several times within that window (step rate is as low as ~2ms — see
-  /// `UPD765A.srtClocks`), and macOS plays one discrete click per step with no
-  /// throttling (real drives audibly "rattle" across multiple tracks). Collapsing
-  /// that to a single bool would silently drop steps and make seeks on Windows
-  /// sound like one dull tock instead of a train of clicks. `fddAccessPulse`
-  /// stays a bool because `FddSound.PlayReadAccess`'s 30ms per-drive throttle
+  /// several times within that window (step rate is as low as ~1ms on a 2HD
+  /// disk — see `UPD765A.srtClocks`), and macOS plays one discrete click per
+  /// step with no throttling (real drives audibly "rattle" across multiple
+  /// tracks). Collapsing that to a single bool would silently drop steps and make
+  /// seeks on Windows sound like one dull tock instead of a train of clicks.
+  /// `fddAccessPulse` stays a bool because `FddSound.PlayReadAccess`'s 30ms per-drive throttle
   /// already exceeds one frame's duration, so multiple accesses within a frame
   /// can never produce more than one audible hit anyway.
   var fddSeekCount: [Int32] = [0, 0]
